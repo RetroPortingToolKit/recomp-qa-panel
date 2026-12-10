@@ -296,11 +296,12 @@ contain real feedback; repository examples should use synthetic data.
 
 ## Check the integration once
 
-Use a disposable profile and one representative scenario. Open through the
-normal launcher, press Play, prepare it, try the supported controls and confirm
-that a result and screenshot are associated with the right case. Close and reopen
-the panel to check reattachment without changing the running application.
-Check direct start separately only if you declare it.
+Use a disposable profile and one representative scenario. Open the application
+through its normal start path, pressing Play if it has a launcher. Use any
+declared preparation, try the supported controls and confirm that a result is
+associated with the right case. When capture is supported, check its screenshot
+too. Close and reopen the panel to check reattachment when supported, without
+changing the running application. Check direct start only if you declare it.
 
 The panel does not run an acceptance suite or decide whether a change works.
 The person reviewing the scenario records that answer. Multiple applications or
