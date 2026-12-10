@@ -57,6 +57,20 @@ Refuse unsupported or out-of-phase commands with `ok: false`; never crash on the
 
 `capabilities`:
 
+Multi-screen engines may additionally declare `capture_views` (for example
+`["presented", "top", "bottom"]`). `capture` accepts an optional `view`, default
+`presented`. The engine writes a PNG of the requested view; `presented` is the
+complete player-visible composition, not silently one screen. Replies may include
+`captures`, a map of view names to PNG paths. Preserve that map as evidence.
+Preparation may use touch/pointer input; `resume` releases all scripted buttons,
+touch and pointer overrides before reporting `input: live`.
+
+Ownership verification also pins the runtime's OS process creation identity.
+The panel persists that identity and rechecks it on reattachment and explicit
+Force close; a matching numeric pid/session alone never authorizes signalling
+a recycled process. Windows uses a process handle for compare-and-terminate;
+Linux uses pidfd. Other hosts without an equivalent handle refuse force close.
+
 | field | values | panel behaviour |
 |---|---|---|
 | `run_control` | bool | enables Pause / Resume game |

@@ -11,6 +11,7 @@ from recomp_qa_panel import protocol as P
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FAKE = os.path.join(ROOT, "tools", "fake_runtime.py")
+OBSERVATIONS = 600  # finite synthetic observation workload, no elapsed-time kill
 
 
 def fake_game(gid, *flags, endpoint="review", autoplay=True):
@@ -48,8 +49,12 @@ class TempDirCase(unittest.TestCase):
             try:
                 if client.request("hello").get("session") == info.get("session"):
                     client.request("quit")
-                    while P.pid_alive(info["pid"]):
+                    for _ in range(OBSERVATIONS):
+                        if not P.pid_alive(info["pid"]):
+                            break
                         time.sleep(0.02)
+                    else:
+                        self.fail(f"synthetic runtime did not exit after quit: {info}")
             except P.ProtocolError:
                 pass
             client.close()
@@ -66,7 +71,7 @@ class TempDirCase(unittest.TestCase):
         events = []
         if ctl not in self.ctls:
             self.ctls.append(ctl)
-        while True:
+        for observation in range(OBSERVATIONS):
             events += ctl.drain()
             s = ctl.state or {}
             w = ctl._worker
@@ -77,3 +82,5 @@ class TempDirCase(unittest.TestCase):
             if s.get("phase") == "error" or (s.get("phase") in ("exited",) and "exited" not in allow):
                 self.fail(f"session reached {s.get('phase')}: {s.get('detail')}")
             time.sleep(0.05)
+        self.fail(f"synthetic observation workload exhausted; state={s!r}; "
+                  f"recent events={events[-5:]!r}; preserved profile={self.dir}")

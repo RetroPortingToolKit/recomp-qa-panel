@@ -39,7 +39,8 @@ def parse_capabilities(hello):
     if restart == "reprepare" and prepare != "in_process":
         restart = "relaunch_owner_play"     # cannot re-prepare without in-process prepare
     return {"run_control": bool(caps.get("run_control")), "capture": bool(caps.get("capture")),
-            "prepare": prepare, "restart": restart}
+            "prepare": prepare, "restart": restart,
+            "capture_views": caps.get("capture_views", ["presented"])}
 
 
 class ReviewClient:
@@ -86,22 +87,5 @@ class ReviewClient:
 
 
 def pid_alive(pid):
-    if not pid:
-        return False
-    if os.name == "nt":
-        import ctypes
-        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        h = k32.OpenProcess(0x1000, False, int(pid))   # PROCESS_QUERY_LIMITED_INFORMATION
-        if not h:
-            return ctypes.get_last_error() == 5           # access denied: exists, not ours
-        code = ctypes.c_ulong()
-        ok = k32.GetExitCodeProcess(h, ctypes.byref(code))
-        k32.CloseHandle(h)
-        return bool(ok) and code.value == 259              # STILL_ACTIVE
-    try:
-        os.kill(int(pid), 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
+    from .process import identity
+    return identity(pid) is not None
