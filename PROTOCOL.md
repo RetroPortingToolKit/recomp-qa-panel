@@ -81,7 +81,7 @@ Linux uses pidfd. Other hosts without an equivalent handle refuse force close.
 `status` values:
 
 - `phase`: `launcher`, `starting`, `preparing`, `ready` (scene prepared, paused, waiting for Resume), `running`, `paused`, `exited`
-- `scene`: `none`, `pending`, `restored`, `cold_start` (state could not be restored; game booted cold), `failed`, `route_done` (scripted route finished)
+- `scene`: `none`, `pending`, `restored`, `cold_start` (intentional fresh start), `failed` (requested preparation failed), `route_done` (scripted route finished)
 - `input`: `scripted` or `live`
 - `frame`: integer frame counter; `paused`: bool
 
