@@ -6,8 +6,8 @@ there, uses Resume / Pause / Restart scenario / Capture, writes notes and record
 case. Games are driven through one standard protocol ([PROTOCOL.md](PROTOCOL.md)); builds
 without it run in manual mode.
 
-Double-click a scenario to open it. **Pause when opened** and **Skip launcher on
-boot** sit at the top right and both default off. With pause off, a prepared
+Double-click a scenario to open it. Large **Paused** and **Skip Launcher** toggle
+buttons sit at the top right and both default off. With Paused off, a prepared
 scenario continues automatically. Reattached games are left alone; a failed
 preparation stays paused. Skip launcher uses the manifest's optional direct
 launch command and is unavailable for launcher-only checks or unsupported games.
@@ -16,7 +16,9 @@ The sidebar groups systems, games and scenarios; a panel containing just one
 system starts at the game level. The preview identifies the system separately
 from the game name. Status is a short description, with technical information
 and event history behind Details and History. Verdict buttons keep rounded
-shapes, soft green/red/blue/gray colors and contrasting text.
+shapes, soft green/red/blue/gray colors and contrasting text. A dark header,
+white content cards, clear title hierarchy and rounded runtime controls keep
+the rest of the window consistent with those buttons.
 
 ## Run
 

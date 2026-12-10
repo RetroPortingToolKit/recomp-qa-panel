@@ -1,11 +1,11 @@
 """Tk/ttk shell. All Tk access stays on the main thread; game work goes through the Controller."""
 import os
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import font, messagebox, ttk
 
 from .session import SessionBusy
 from .store import StoreReadOnly, utc_now
-from .widgets import PillButton
+from .widgets import PillButton, ToggleButton
 
 PUMP_MS = 100       # drain of the controller's result queue (in-memory, no I/O)
 DRAFT_MS = 800      # debounce before a typed note is written to the drafts file
@@ -24,7 +24,8 @@ class App:
         self._loading = False
         self._last_session_text = None
         root.title(f"QA panel - {manifest.title}")
-        root.geometry("1180x780")
+        root.geometry("1240x820")
+        root.minsize(1060, 720)
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         root.bind("<FocusIn>", self._on_focus)
         self._build()
@@ -37,10 +38,21 @@ class App:
 
     # -- layout ------------------------------------------------------------
     def _text(self, parent, height, readonly=False):
-        t = tk.Text(parent, height=height, wrap="word", relief="solid", borderwidth=1, padx=4, pady=3)
-        t.pack(fill="both", expand=True)
+        frame = tk.Frame(parent, background="#dce3ee", padx=1, pady=1)
+        frame.pack(fill="both", expand=readonly)
+        t = tk.Text(frame, height=height, wrap="word", relief="flat", borderwidth=0,
+                    font=(self.font_family, 10), background="#f7f9fc" if readonly else "#ffffff",
+                    foreground="#465770", insertbackground="#245edb", padx=12, pady=10,
+                    spacing1=3, spacing3=3, highlightthickness=1,
+                    highlightbackground="#f7f9fc" if readonly else "#ffffff",
+                    highlightcolor="#8caef7", selectbackground="#dce8ff")
+        t.pack(side="left", fill="both", expand=True)
+        t.tag_configure("section", font=(self.font_family, 10, "bold"), foreground="#253957",
+                        spacing1=8, spacing3=4)
         if readonly:
-            t.configure(state="disabled", background=self.root.cget("background"))
+            scroll = ttk.Scrollbar(frame, orient="vertical", command=t.yview)
+            scroll.pack(side="right", fill="y")
+            t.configure(yscrollcommand=scroll.set, state="disabled")
         return t
 
     def _set_text(self, widget, text):
@@ -50,74 +62,123 @@ class App:
         widget.insert("1.0", text)
         widget.configure(state=state)
 
+    def _button(self, parent, text, command, primary=False, small=False):
+        return PillButton(parent, text=text, command=command,
+                          background="#233d67" if primary else "#edf1f7",
+                          foreground="#ffffff" if primary else "#3d506e",
+                          activebackground="#31558b" if primary else "#dee6f1",
+                          height=30 if small else 38, size=9 if small else 10, radius=10)
+
     def _build(self):
-        self.status_var = tk.StringVar()
-        ttk.Label(self.root, textvariable=self.status_var, anchor="w", padding=(6, 2)).pack(side="bottom", fill="x")
+        self.font_family = font.nametofont("TkDefaultFont").actual("family")
+        self.root.configure(background="#f1f4f9")
         style = ttk.Style(self.root)
-        style.configure("Opening.TCheckbutton", font=("TkDefaultFont", 11), padding=(8, 8))
-        style.configure("Review.Treeview", font=("TkDefaultFont", 10), rowheight=28)
-        style.configure("Game.TLabelframe.Label", font=("TkDefaultFont", 13, "bold"))
-        style.configure("Scenario.TLabelframe.Label", font=("TkDefaultFont", 10, "bold"))
-        opening = ttk.Frame(self.root, padding=(16, 10, 16, 8))
+        style.theme_use("clam")
+        style.configure("Review.TPanedwindow", background="#f1f4f9")
+        style.configure("Review.Treeview", font=(self.font_family, 10), rowheight=32,
+                        background="#ffffff", fieldbackground="#ffffff", foreground="#465770",
+                        borderwidth=0, relief="flat", indent=18)
+        style.configure("Review.Treeview.Heading", font=(self.font_family, 9, "bold"),
+                        background="#f7f9fc", foreground="#63748e", padding=(8, 10), relief="flat")
+        style.map("Review.Treeview", background=[("selected", "#e5edfc")],
+                  foreground=[("selected", "#204d9e")])
+        style.map("Review.Treeview.Heading", background=[("active", "#edf1f7")])
+        style.configure("Vertical.TScrollbar", arrowsize=12, width=12, troughcolor="#f7f9fc",
+                        background="#d6dfea", borderwidth=0)
+        opening = tk.Frame(self.root, background="#17263e", padx=24, pady=18)
         opening.pack(fill="x")
-        ttk.Label(opening, text="Review checks", font=("TkDefaultFont", 15, "bold")).pack(side="left")
-        options = ttk.Frame(opening)
+        title = tk.Frame(opening, background="#17263e")
+        title.pack(side="left")
+        tk.Label(title, text="QA Review", font=(self.font_family, 20, "bold"),
+                 background="#17263e", foreground="#ffffff").pack(anchor="w")
+        tk.Label(title, text=self.m.title, font=(self.font_family, 10),
+                 background="#17263e", foreground="#aebdd3").pack(anchor="w", pady=(2, 0))
+        options = tk.Frame(opening, background="#17263e")
         options.pack(side="right")
         self.pause_on_open = tk.BooleanVar(value=False)
         self.skip_launcher = tk.BooleanVar(value=False)
-        ttk.Checkbutton(options, text="Pause when opened", variable=self.pause_on_open,
-                        style="Opening.TCheckbutton").pack(side="left", padx=(0, 12))
-        self.skip_checkbox = ttk.Checkbutton(options, text="Skip launcher on boot", variable=self.skip_launcher,
-                        style="Opening.TCheckbutton", command=lambda: self._refresh_session(force=True))
+        self.pause_toggle = ToggleButton(options, text="Paused", variable=self.pause_on_open)
+        self.pause_toggle.pack(side="left", padx=(0, 10))
+        self.skip_checkbox = ToggleButton(options, text="Skip Launcher", variable=self.skip_launcher,
+                                         command=lambda: self._refresh_session(force=True))
         self.skip_checkbox.pack(side="left")
-        pw = ttk.Panedwindow(self.root, orient="horizontal")
-        pw.pack(fill="both", expand=True)
-        left = ttk.Frame(pw, padding=(12, 4, 8, 12))
+
+        self.status_var = tk.StringVar()
+        tk.Label(self.root, textvariable=self.status_var, anchor="w", font=(self.font_family, 9),
+                 background="#f1f4f9", foreground="#61728c", padx=24, pady=7).pack(side="bottom", fill="x")
+        pw = ttk.Panedwindow(self.root, orient="horizontal", style="Review.TPanedwindow")
+        pw.pack(fill="both", expand=True, padx=20, pady=(18, 0))
+        left = tk.Frame(pw, background="#ffffff", highlightthickness=1, highlightbackground="#dfe5ef")
         pw.add(left, weight=1)
-        self.tree = ttk.Treeview(left, columns=("verdict",), selectmode="browse", style="Review.Treeview")
-        self.tree.heading("#0", text="Games and scenarios")
-        self.tree.heading("verdict", text="Result")
-        self.tree.column("#0", width=270, minwidth=190)
+        sidebar_header = tk.Frame(left, background="#ffffff", padx=16, pady=14)
+        sidebar_header.pack(fill="x")
+        tk.Label(sidebar_header, text="Scenarios", font=(self.font_family, 12, "bold"),
+                 background="#ffffff", foreground="#263c5c").pack(anchor="w")
+        tk.Label(sidebar_header, text="Select a check to review", font=(self.font_family, 9),
+                 background="#ffffff", foreground="#78869a").pack(anchor="w", pady=(3, 0))
+        tree_frame = tk.Frame(left, background="#ffffff")
+        tree_frame.pack(fill="both", expand=True)
+        self.tree = ttk.Treeview(tree_frame, columns=("verdict",), selectmode="browse", style="Review.Treeview")
+        self.tree.heading("#0", text="LIBRARY", anchor="w")
+        self.tree.heading("verdict", text="RESULT")
+        self.tree.column("#0", width=250, minwidth=180)
         self.tree.column("verdict", width=85, stretch=False, anchor="center")
-        self.tree.tag_configure("loaded", font=("TkDefaultFont", 10, "bold"))
-        self.tree.tag_configure("system", font=("TkDefaultFont", 10, "bold"))
-        self.tree.pack(fill="both", expand=True)
+        self.tree.tag_configure("loaded", font=(self.font_family, 10, "bold"))
+        self.tree.tag_configure("game", font=(self.font_family, 10, "bold"), foreground="#2a3e5d")
+        self.tree.tag_configure("system", font=(self.font_family, 9, "bold"), foreground="#6d7e97")
+        self.tree.pack(side="left", fill="both", expand=True)
+        tree_scroll = ttk.Scrollbar(tree_frame, orient="vertical", command=self.tree.yview)
+        tree_scroll.pack(side="right", fill="y")
+        self.tree.configure(yscrollcommand=tree_scroll.set)
         self.tree.bind("<<TreeviewSelect>>", self._on_select)
         self.tree.bind("<Double-1>", self._on_double_click)
 
-        right = ttk.Frame(pw, padding=(4, 4, 12, 12))
+        right = tk.Frame(pw, background="#f1f4f9", padx=12)
         pw.add(right, weight=3)
-        self.game_section = ttk.LabelFrame(right, text="Game", padding=12, style="Game.TLabelframe")
+        self.game_section = tk.Frame(right, background="#ffffff", highlightthickness=1,
+                                     highlightbackground="#dfe5ef")
         self.game_section.pack(fill="both", expand=True)
-        self.system_var = tk.StringVar()
-        self.system_label = ttk.Label(self.game_section, textvariable=self.system_var, foreground="#5c6470")
-        self.system_label.pack(anchor="w", pady=(0, 8))
-        self.case_section = ttk.LabelFrame(self.game_section, text="Scenario", padding=12, style="Scenario.TLabelframe")
+        game_header = tk.Frame(self.game_section, background="#ffffff", padx=22, pady=14)
+        game_header.pack(fill="x")
+        self.system_var, self.game_title, self.case_title = tk.StringVar(), tk.StringVar(), tk.StringVar()
+        self.system_label = tk.Label(game_header, textvariable=self.system_var, font=(self.font_family, 9, "bold"),
+                                     background="#ffffff", foreground="#5174a9")
+        self.system_label.pack(anchor="w")
+        self.game_title_label = tk.Label(game_header, textvariable=self.game_title,
+                 font=(self.font_family, 20, "bold"), background="#ffffff", foreground="#1b2e4b")
+        self.game_title_label.pack(anchor="w", pady=(2, 0))
+        tk.Frame(self.game_section, background="#e8edf4", height=1).pack(fill="x")
+        self.case_section = tk.Frame(self.game_section, background="#ffffff", padx=22, pady=12)
         self.case_section.pack(fill="both", expand=True)
         right = self.case_section
-        sess = ttk.Frame(right)
+        tk.Label(right, textvariable=self.case_title, font=(self.font_family, 13, "bold"),
+                 background="#ffffff", foreground="#2a3e5d").pack(anchor="w", pady=(0, 8))
+        sess = tk.Frame(right, background="#ffffff")
         sess.pack(fill="x")
         self.sess_var = tk.StringVar()
-        ttk.Label(sess, textvariable=self.sess_var, font=("TkDefaultFont", 11), wraplength=660).pack(side="left", anchor="w")
-        ttk.Button(sess, text="Details", command=self._toggle_details).pack(side="right")
+        tk.Label(sess, textvariable=self.sess_var, font=(self.font_family, 10), wraplength=460,
+                 background="#f0f4fa", foreground="#5b6e8b", padx=10, pady=6,
+                 justify="left").pack(side="left", anchor="w")
+        self._button(sess, "Details", self._toggle_details, small=True).pack(side="right")
         self.details_var = tk.StringVar()
-        self.session_details = ttk.Frame(right, padding=(0, 6))
-        ttk.Label(self.session_details, textvariable=self.details_var, wraplength=760, justify="left").pack(anchor="w")
-        row = self.runtime_row = ttk.Frame(right)
-        row.pack(fill="x", pady=(12, 0))
-        self.session_tools = ttk.Frame(right)
+        self.session_details = tk.Frame(right, background="#f7f9fc", padx=10, pady=8)
+        tk.Label(self.session_details, textvariable=self.details_var, wraplength=650, justify="left",
+                 font=(self.font_family, 9), background="#f7f9fc", foreground="#61728c").pack(anchor="w")
+        row = self.runtime_row = tk.Frame(right, background="#ffffff")
+        row.pack(fill="x", pady=(10, 0))
+        self.session_tools = tk.Frame(right, background="#ffffff")
         self.btn = {}
         for key, text, cmd in (("open", "Open launcher", self.open_launcher), ("resume", "Resume game", self.ctl.resume),
-                               ("pause", "Pause", self.ctl.pause), ("restart", "Restart scenario", self.restart),
-                               ("capture", "Capture", self.capture), ("close", "Close test game", self.ctl.close_game),
-                               ("force", "Force close...", self.force_close), ("goto", "Show loaded case", self.goto_loaded)):
+                               ("pause", "Pause", self.ctl.pause), ("restart", "Restart", self.restart),
+                               ("capture", "Capture", self.capture), ("close", "Close game", self.ctl.close_game),
+                               ("force", "Force close...", self.force_close), ("goto", "Show open scenario", self.goto_loaded)):
             parent = self.session_tools if key in ("close", "force", "goto") else row
-            self.btn[key] = ttk.Button(parent, text=text, command=cmd)
-            if key not in ("close", "force", "goto"):
+            self.btn[key] = self._button(parent, text, cmd, primary=key == "open", small=parent == self.session_tools)
+            if parent == row:
                 self.btn[key].pack(side="left", padx=(0, 4))
 
-        vrow = ttk.Frame(right)
-        vrow.pack(fill="x", pady=(6, 2))
+        vrow = tk.Frame(right, background="#ffffff")
+        vrow.pack(fill="x", pady=(4, 0))
         self.verdict_btns = []
         for verdict in VERDICTS:
             background, foreground, active = VERDICT_COLORS[verdict]
@@ -126,32 +187,36 @@ class App:
                 command=lambda v=verdict: self.record_verdict(v)))
         for b in self.verdict_btns:
             b.pack(side="left", padx=(0, 4))
-        ttk.Label(right, text="Notes to agent").pack(anchor="w", pady=(12, 4))
-        self.owner_text = self._text(right, 4)
+        tk.Label(right, text="Notes to agent", font=(self.font_family, 10, "bold"),
+                 background="#ffffff", foreground="#3a4e6c").pack(anchor="w", pady=(10, 5))
+        self.owner_text = self._text(right, 3)
         self.owner_text.bind("<<Modified>>", self._on_owner_modified)
-        hdr = ttk.Frame(right)
-        hdr.pack(fill="x", pady=(8, 0))
-        ttk.Label(hdr, text="Instructions and agent notes").pack(side="left")
-        ttk.Button(hdr, text="Refresh", command=self.refresh_notes).pack(side="right")
-        self.case_text = self._text(right, 6, readonly=True)
-        self.agent_text = self.case_text  # one shared read-only surface
-        self.history_frame = ttk.Frame(right)
-        self.hist = ttk.Treeview(self.history_frame, columns=("time", "type", "verdict", "detail"), show="headings", height=4)
+        hdr = tk.Frame(right, background="#ffffff")
+        hdr.pack(fill="x", pady=(8, 4))
+        tk.Label(hdr, text="Instructions and agent notes", font=(self.font_family, 10, "bold"),
+                 background="#ffffff", foreground="#3a4e6c").pack(side="left")
+        self._button(hdr, "Refresh", self.refresh_notes, small=True).pack(side="right")
+        self.case_text = self._text(right, 5, readonly=True)
+        self.agent_text = self.case_text
+        self.history_frame = tk.Frame(right, background="#ffffff")
+        self.hist = ttk.Treeview(self.history_frame, columns=("time", "type", "verdict", "detail"),
+                                 show="headings", height=4, style="Review.Treeview")
         for col, width in (("time", 150), ("type", 70), ("verdict", 80), ("detail", 520)):
             self.hist.heading(col, text=col.capitalize())
             self.hist.column(col, width=width, stretch=col == "detail")
         self.hist.pack(fill="both", expand=True)
         tools = self.session_tools
-        tools.pack(fill="x", pady=(6, 0))
+        tools.pack(fill="x", pady=(8, 0))
         for key in ("close", "force", "goto"):
             self.btn[key].pack(in_=tools, side="left", padx=(0, 4))
-        ttk.Button(tools, text="History", command=self._toggle_history).pack(side="right")
-        bar = ttk.Frame(right)
-        bar.pack(fill="x", pady=(6, 0))
+        self._button(tools, "History", self._toggle_history, small=True).pack(side="right")
+        bar = tk.Frame(right, background="#ffffff")
+        bar.pack(fill="x", pady=(4, 0))
         self.store_var = tk.StringVar()
-        ttk.Label(bar, textvariable=self.store_var, wraplength=700).pack(side="left")
-        self.takeover_btn = ttk.Button(bar, text="Take over", command=self.take_over)
-        self.reload_btn = ttk.Button(bar, text="Reload store", command=self.reload_store)
+        tk.Label(bar, textvariable=self.store_var, wraplength=650, font=(self.font_family, 9),
+                 background="#ffffff", foreground="#8290a4").pack(side="left")
+        self.takeover_btn = self._button(bar, "Take over", self.take_over, small=True)
+        self.reload_btn = self._button(bar, "Reload store", self.reload_store, small=True)
 
     def _fill_tree(self):
         self.tree.delete(*self.tree.get_children())
@@ -168,7 +233,7 @@ class App:
                         groups[system] = "system:" + str(len(groups))
                         self.tree.insert("", "end", iid=groups[system], text=system, open=True, tags=("system",))
                     parent = groups[system]
-                self.tree.insert(parent, "end", iid="game:" + gid, text=game.title, open=True)
+                self.tree.insert(parent, "end", iid="game:" + gid, text=game.title, open=True, tags=("game",))
             for c in cases:
                 self.tree.insert("game:" + gid, "end", iid=c.key, text=c.label,
                                  values=(self.store.latest_verdict(c.key) or "-",))
@@ -218,12 +283,12 @@ class App:
         self.selected = key
         case = self.m.case(key)
         game = self.m.games[case.game]
-        self.game_section.configure(text=game.title)
+        self.game_title.set(game.title)
         self.system_var.set(game.system)
         self.system_label.pack_forget()
         if game.system:
-            self.system_label.pack(before=self.case_section, anchor="w", pady=(0, 8))
-        self.case_section.configure(text=case.label)
+            self.system_label.pack(before=self.game_title_label, anchor="w")
+        self.case_title.set(case.label)
         self._render_agent_notes()
         self._loading = True
         self.owner_text.configure(state="normal")
@@ -239,8 +304,8 @@ class App:
         lines = []
         if case.prerequisites:
             lines += ["", "Prerequisites:"] + [f"  - {p}" for p in case.prerequisites]
-        lines += ["", "Steps:"] + [f"  {i}. {s}" for i, s in enumerate(case.steps, 1)]
-        lines += ["", "Expected:", f"  {case.expected}"]
+        lines += ["", "How to check:"] + [f"  {i}. {s}" for i, s in enumerate(case.steps, 1)]
+        lines += ["", "What to expect:", case.expected]
         if case.kind == "manual" or game.endpoint == "none":
             lines += ["", "Manual control: this build has no review endpoint. Open the launcher, press Play and "
                           "follow the steps yourself. The panel cannot pause, prepare or capture this game."]
@@ -250,6 +315,10 @@ class App:
         if additional:
             lines += ["", additional]
         self._set_text(self.case_text, "\n".join(lines).strip())
+        for heading in ("Prerequisites:", "How to check:", "What to expect:"):
+            index = self.case_text.search(heading, "1.0", stopindex="end")
+            if index:
+                self.case_text.tag_add("section", index, f"{index} lineend")
         if self.notes.error:
             self.status(self.notes.error)
 
