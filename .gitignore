@@ -1,0 +1,17 @@
+# private handoff and review documents
+HANDOFF-FABLE.md
+ASSESSMENT.md
+SOURCES.json
+REVIEW-FABLE.md
+PLAN.md
+
+__pycache__/
+*.pyc
+
+# observation and work data
+*.events.jsonl
+*.events.jsonl.*
+*.drafts.json
+*.tmp
+qa-work/
+work/
