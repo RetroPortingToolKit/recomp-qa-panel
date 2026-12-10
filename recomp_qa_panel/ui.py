@@ -171,7 +171,7 @@ class App:
         for key, text, cmd in (("open", "Open launcher", self.open_launcher), ("resume", "Resume game", self.ctl.resume),
                                ("pause", "Pause", self.ctl.pause), ("restart", "Restart", self.restart),
                                ("capture", "Capture", self.capture), ("close", "Close game", self.ctl.close_game),
-                               ("force", "Force close...", self.force_close), ("goto", "Show open scenario", self.goto_loaded)):
+                               ("force", "Force close...", self.force_close), ("goto", "Back to running test", self.goto_loaded)):
             parent = self.session_tools if key in ("close", "force", "goto") else row
             self.btn[key] = self._button(parent, text, cmd, primary=key == "open", small=parent == self.session_tools)
             if parent == row:
@@ -207,7 +207,7 @@ class App:
         self.hist.pack(fill="both", expand=True)
         tools = self.session_tools
         tools.pack(fill="x", pady=(8, 0))
-        for key in ("close", "force", "goto"):
+        for key in ("close", "force"):
             self.btn[key].pack(in_=tools, side="left", padx=(0, 4))
         self._button(tools, "History", self._toggle_history, small=True).pack(side="right")
         bar = tk.Frame(right, background="#ffffff")
@@ -587,6 +587,9 @@ class App:
         self.btn["open"].configure(text="Open game" if self._skip_selected_launcher() else "Open launcher")
         self.btn["open"].state(["!disabled"] if self.selected else ["disabled"])
         self.btn["goto"].state(["!disabled"] if s else ["disabled"])
+        self.btn["goto"].pack_forget()
+        if s and s["phase"] != "exited" and s["case_key"] != self.selected:
+            self.btn["goto"].pack(side="left", after=self.btn["force"], padx=(0, 4))
         for key in ("resume", "pause", "restart", "capture", "close", "force"):
             enabled = self.ctl.can(key)
             if key == "resume":
