@@ -164,6 +164,7 @@ class _Worker(threading.Thread):
         self.reattached = record is not None
         self.prepared = self.reattached        # never re-prepare a game we merely re-attach to
         self.connected_once = self.exit_posted = self.pending_relaunch = self.relaunched = False
+        self.quitting = False
         self.st, self.last = {}, None
 
     # -- plumbing ----------------------------------------------------------
@@ -252,12 +253,13 @@ class _Worker(threading.Thread):
         try:
             st = self.client.request("status")
         except P.ProtocolError as e:
-            if self.pending_relaunch and P.pid_alive(self.runtime_pid):
-                # Quit has already been acknowledged. The socket may close
+            if (self.pending_relaunch or self.quitting) and P.pid_alive(self.runtime_pid):
+                # Quit has been requested. The socket may close
                 # before the process finishes its ordinary shutdown. Keep
                 # observing ownership; never turn that transition into a
                 # runtime error or kill an engine that is still closing.
-                self.set_state(phase="starting", detail="waiting for the game to exit before relaunching")
+                self.set_state(phase="starting", detail="waiting for the game to exit before relaunching"
+                               if self.pending_relaunch else "waiting for the game to close")
                 return
             if P.pid_alive(self.runtime_pid):
                 self.set_state(phase="error", detail=f"game not answering: {e}")
@@ -376,7 +378,7 @@ class _Worker(threading.Thread):
             sink.stdin.close()
         self.launcher_pid, self.runtime_pid, self.caps = self.proc.pid, None, None
         self.launcher_identity, self.runtime_identity = identity(self.launcher_pid), None
-        self.connected_once = self.exit_posted = self.prepared = False
+        self.connected_once = self.exit_posted = self.prepared = self.quitting = False
         self.set_state(phase="manual" if self.manual else "launcher open", launcher_pid=self.proc.pid,
                        runtime_pid=None, caps=None, verified=False, owned=True, exit_code=None, frame=None,
                        scene=None, input=None, paused=None, detail="")
@@ -410,6 +412,7 @@ class _Worker(threading.Thread):
     def cmd_quit(self):
         self.need()
         self.client.request("quit")
+        self.quitting = True
         self.result("quit", ok=True)
 
     def cmd_restart(self):
