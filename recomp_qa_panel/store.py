@@ -73,7 +73,12 @@ class Store:
         self.writable = False
         self.events, self.corrupt, self.drafts = [], [], {}
         self.conflict = None        # recovery file path while the log was changed externally
+        self.draft_notice = ""
+        self.recovery_path = None
+        self._private_drafts = {}
+        self._corrupt_drafts = False
         self._size, self._tail = 0, b""
+        self._mtime = None
 
     # -- lifecycle -------------------------------------------------------
     def open(self):
@@ -82,8 +87,23 @@ class Store:
         self.reload()
         try:
             with open(self.drafts_path, encoding="utf-8") as f:
-                self.drafts = dict(json.load(f).get("drafts", {}))
-        except (OSError, ValueError, AttributeError):
+                value = json.load(f)
+            if (not isinstance(value, dict) or not isinstance(value.get("drafts", {}), dict)
+                    or any(not isinstance(k, str) or not isinstance(v, str)
+                           for k, v in value.get("drafts", {}).items())):
+                raise ValueError("drafts must be a mapping of case keys to text")
+            self.drafts = dict(value.get("drafts", {}))
+        except FileNotFoundError:
+            self.drafts = {}
+        except (ValueError, AttributeError, TypeError) as error:
+            # Preserve corrupt bytes before any subsequent draft save.
+            if self.writable:
+                saved = self.drafts_path + ".corrupt-" + uuid.uuid4().hex + ".json"
+                os.replace(self.drafts_path, saved)
+                self.draft_notice = f"Unreadable drafts preserved in {saved}: {error}"
+            else:
+                self.draft_notice = "Unreadable drafts preserved unchanged; this instance is read-only."
+                self._corrupt_drafts = True
             self.drafts = {}
         return self
 
@@ -126,6 +146,10 @@ class Store:
             offset += len(line) + 1
         self.events, self.corrupt = events, corrupt
         self._size, self._tail = len(raw), raw[-64:]
+        try:
+            self._mtime = os.stat(self.events_path).st_mtime_ns
+        except FileNotFoundError:
+            self._mtime = None
         self.conflict = None
 
     def _changed_externally(self):
@@ -135,7 +159,8 @@ class Store:
         except FileNotFoundError:
             size = 0
         if size == self._size:
-            return None
+            now = os.stat(self.events_path).st_mtime_ns if os.path.exists(self.events_path) else None
+            return None if now == self._mtime else "rewritten"
         if size < self._size:
             return "rewritten"
         with open(self.events_path, "rb") as f:
@@ -188,13 +213,54 @@ class Store:
         return ev
 
     def set_draft(self, key, text):
-        if not self.writable or self.drafts.get(key, "") == text:
+        if self.writable and self._corrupt_drafts:
+            saved = self.drafts_path + ".corrupt-" + uuid.uuid4().hex + ".json"
+            if os.path.exists(self.drafts_path):
+                os.replace(self.drafts_path, saved)
+                self.draft_notice = f"Unreadable drafts preserved in {saved}"
+            self._corrupt_drafts = False
+        if self.drafts.get(key, "") == text and not (self.writable and self._private_drafts):
             return
+        drafts = dict(self.drafts)
+        if self.writable and self._private_drafts:
+            # A read-only window became writer: retain the previous writer's
+            # newer drafts for other cases, then apply only this window's edits.
+            try:
+                with open(self.drafts_path, encoding="utf-8") as stream:
+                    canonical = json.load(stream)
+                drafts = dict(canonical["drafts"])
+                if any(not isinstance(k, str) or not isinstance(v, str) for k, v in drafts.items()):
+                    raise ValueError("invalid draft text")
+            except FileNotFoundError:
+                drafts = {}
+            except (ValueError, TypeError, KeyError):
+                saved = self.drafts_path + ".corrupt-" + uuid.uuid4().hex + ".json"
+                os.replace(self.drafts_path, saved)
+                self.draft_notice = f"Unreadable drafts preserved in {saved}"
+                drafts = {}
+            for changed_key, changed_text in self._private_drafts.items():
+                if changed_text:
+                    drafts[changed_key] = changed_text
+                else:
+                    drafts.pop(changed_key, None)
         if text:
-            self.drafts[key] = text
+            drafts[key] = text
         else:
-            self.drafts.pop(key, None)
-        _atomic_write_json(self.drafts_path, {"schema_version": 1, "drafts": self.drafts})
+            drafts.pop(key, None)
+        if not self.writable:
+            # Never overwrite the active writer's drafts. Preserve this window's
+            # text in its own recovery file, including when it closes read-only.
+            if self.recovery_path is None:
+                self.recovery_path = self.drafts_path + f".readonly-{os.getpid()}-{uuid.uuid4().hex}.json"
+            target = self.recovery_path
+        else:
+            target = self.drafts_path
+        _atomic_write_json(target, {"schema_version": 1, "drafts": drafts})
+        self.drafts = drafts  # commit only after durable write; a failed save can retry
+        if self.writable:
+            self._private_drafts.clear()
+        else:
+            self._private_drafts[key] = text
 
 
 def _key(e):

@@ -4,6 +4,9 @@ ASSESSMENT.md
 SOURCES.json
 REVIEW-FABLE.md
 PLAN.md
+RESEARCH.md
+DISK-INPUTS.json
+ENGINE-LINKAGE.json
 
 __pycache__/
 *.pyc

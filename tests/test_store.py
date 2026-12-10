@@ -1,11 +1,46 @@
 import json
 import os
+from unittest.mock import patch
 
 from recomp_qa_panel.store import Store, StoreReadOnly
 from tests.util import TempDirCase
 
 
 class StoreTests(TempDirCase):
+    def test_corrupt_drafts_are_preserved_before_new_save(self):
+        path = os.path.join(self.dir, "m.drafts.json")
+        raw = b'{"drafts": {"c1": "unfinished'
+        with open(path, "wb") as stream:
+            stream.write(raw)
+        s = self.store()
+        import glob
+        recovery, = glob.glob(path + ".corrupt-*.json")
+        with open(recovery, "rb") as stream:
+            self.assertEqual(stream.read(), raw)
+        s.set_draft("c2", "new thought")
+        self.assertTrue(s.draft_notice)
+        s.close()
+
+    def test_readonly_draft_and_failed_write_retry(self):
+        writer, reader = self.store(), self.store()
+        self.assertFalse(reader.writable)
+        reader.set_draft("c1", "text in second window")
+        self.assertIsNotNone(reader.recovery_path)
+        with open(reader.recovery_path, encoding="utf-8") as stream:
+            self.assertEqual(json.load(stream)["drafts"]["c1"], "text in second window")
+        with patch("recomp_qa_panel.store._atomic_write_json", side_effect=OSError("disk unavailable")):
+            with self.assertRaises(OSError):
+                writer.set_draft("c2", "retry me")
+        self.assertNotIn("c2", writer.drafts)
+        writer.set_draft("c2", "retry me")
+        self.assertEqual(writer.drafts["c2"], "retry me")
+        writer.close()
+        self.assertTrue(reader.take_over())
+        reader.set_draft("c1", "text in second window")
+        self.assertEqual(reader.drafts["c2"], "retry me")
+        self.assertEqual(reader.drafts["c1"], "text in second window")
+        reader.close()
+
     def store(self):
         return Store(os.path.join(self.dir, "m.events.jsonl"), os.path.join(self.dir, "m.drafts.json")).open()
 

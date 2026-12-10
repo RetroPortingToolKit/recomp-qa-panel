@@ -6,7 +6,7 @@ from recomp_qa_panel import protocol as P
 from recomp_qa_panel.manifest import load_manifest
 from recomp_qa_panel.session import Controller, SessionBusy
 from recomp_qa_panel.store import Store
-from tests.util import TempDirCase, case, fake_game
+from tests.util import TempDirCase, case, fake_game, OBSERVATIONS
 
 
 def phase(*names):
@@ -123,8 +123,12 @@ class SessionTests(TempDirCase):
         self.assertTrue([p for k, p in ev if k == "attached"][0]["reattached"])
         ctl2.detach()
         os.kill(pid, signal.SIGTERM)                    # the game dies while no panel is open
-        while P.pid_alive(pid):
+        for _ in range(OBSERVATIONS):
+            if not P.pid_alive(pid):
+                break
             time.sleep(0.05)
+        else:
+            self.fail(f"synthetic runtime {pid} did not exit")
         ctl3 = Controller(self.m, self.work)
         ctl3.reattach()
         self.until(ctl3, phase("exited"), allow=("exited",))

@@ -47,9 +47,19 @@ event an evidence event belongs to). The latest `verdict` event per case/mode is
 result; a Note does not replace it. Skip lines that do not parse. If the log was rewritten
 while a panel was open, new events go to `<events>.recovered-*.jsonl` beside it; read those too.
 Unsent text lives in `<stem>.drafts.json`; never write either file.
+Unreadable drafts are preserved as `.corrupt-*.json` before recovery. A read-only
+window preserves its own edits in `.readonly-*.json`, leaving the active writer's
+drafts untouched. Keep those recovery files until their notes have been reviewed.
 
 Only one panel writes a results file at a time (OS lock on `<events>.lock`); a second one opens
 read-only and offers Take over once the first has closed.
+
+The right pane groups the selected check under its game. Verdict buttons sit
+below the game controls, followed by the owner's Notes to agent. Instructions
+and agent-authored notes share one read-only box, reloaded on focus or Refresh.
+Closing the panel saves drafts and leaves the game running. Console output uses
+an independent sink (4 MiB plus two rotated files per launch), which keeps draining
+after detach; recordings and capture/evidence files are not rotated by the panel.
 
 ## Engines
 

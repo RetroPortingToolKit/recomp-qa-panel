@@ -9,12 +9,15 @@ import signal
 import subprocess
 import threading
 import uuid
+import sys
 
 from . import protocol as P
+from .process import identity, terminate_verified
 from .manifest import expand, launch_argv
 from .store import _atomic_write_json, utc_now
 
-TICK = 0.5          # worker idle interval: endpoint discovery and status refresh
+TICK = 0.2          # discovery/preparation; queued actions always wake the worker
+IDLE_TICK = 2.0     # ready/paused/running/manual sessions need no frame-rate polling
 CONNECTED = ("starting", "preparing", "ready", "running", "paused", "error")
 RUNTIME_PHASES = {"launcher": "launcher open", "starting": "starting", "preparing": "preparing",
                   "ready": "ready", "running": "running", "paused": "paused", "exited": "exited"}
@@ -155,6 +158,8 @@ class _Worker(threading.Thread):
         self.gen, self.q, self.stop = gen, queue.Queue(), threading.Event()
         self.proc = self.client = self.caps = self.runtime_pid = None
         self.launcher_pid = record.get("launcher_pid") if record else None
+        self.runtime_identity = record.get("runtime_identity") if record else None
+        self.launcher_identity = record.get("launcher_identity") if record else None
         self.endpoint_file = record.get("endpoint_file") if record else None
         self.reattached = record is not None
         self.prepared = self.reattached        # never re-prepare a game we merely re-attach to
@@ -183,12 +188,14 @@ class _Worker(threading.Thread):
             "session_id": self.sid, "case_key": self.case.key, "game_id": self.game.id,
             "generation": self.gen, "manual": self.manual, "launcher_pid": self.launcher_pid,
             "runtime_pid": self.runtime_pid, "endpoint_file": self.endpoint_file,
+            "runtime_identity": self.runtime_identity, "launcher_identity": self.launcher_identity,
             "phase": self.st.get("phase"), "connected_once": self.connected_once, "updated": utc_now()})
 
     def run(self):
         while not self.stop.is_set():
             try:
-                gen, name, args = self.q.get(timeout=TICK)
+                interval = IDLE_TICK if self.st.get("phase") in ("ready", "running", "paused", "manual") else TICK
+                gen, name, args = self.q.get(timeout=interval)
             except queue.Empty:
                 name = None
             if name:
@@ -207,7 +214,9 @@ class _Worker(threading.Thread):
             self.client.close()
 
     def proc_alive(self):
-        return self.proc.poll() is None if self.proc else P.pid_alive(self.launcher_pid)
+        if self.proc:
+            return self.proc.poll() is None
+        return bool(self.launcher_identity and identity(self.launcher_pid) == self.launcher_identity)
 
     # -- discovery / status ------------------------------------------------
     def tick(self):
@@ -269,10 +278,17 @@ class _Worker(threading.Thread):
             else:
                 self.set_state(phase="starting", detail=f"connecting: {e}")
             return
-        if hello.get("pid") != pid or hello.get("session") != self.sid:
+        if (hello.get("protocol") != P.PROTOCOL_VERSION or hello.get("pid") != pid
+                or hello.get("session") != self.sid):
             client.close()
             self.set_state(phase="error", detail="ownership check failed: endpoint pid/session mismatch")
             return
+        actual_identity = identity(pid)
+        if self.runtime_identity and actual_identity != self.runtime_identity:
+            client.close()
+            self.set_state(phase="error", detail="runtime process creation identity changed; refusing reattachment")
+            return
+        self.runtime_identity = actual_identity
         self.client, self.runtime_pid, self.caps = client, pid, P.parse_capabilities(hello)
         self.connected_once = True
         self.set_state(phase="starting", runtime_pid=pid, caps=self.caps, verified=True, owned=True,
@@ -330,16 +346,29 @@ class _Worker(threading.Thread):
         if relaunch:
             env[P.ENV_RELAUNCH] = "1"
         argv = launch_argv(self.game, self.ctl.m.dir, mapping)
-        with open(os.path.join(self.sdir, f"launch-{self.gen}.log"), "ab") as log:
+        # A separate sink keeps draining and rotating after the panel detaches.
+        sink_env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", TEMP=tmp, TMP=tmp)
+        package_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        sink_env["PYTHONPATH"] = package_root + os.pathsep + sink_env.get("PYTHONPATH", "")
+        sink = subprocess.Popen([sys.executable, "-B", "-m", "recomp_qa_panel.log_sink",
+                                 os.path.join(self.sdir, f"launch-{self.gen}.log")],
+                                stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                env=sink_env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        self.log_sink = sink
+        threading.Thread(target=sink.wait, daemon=True, name=f"log-{self.sid}").start()
+        try:
             try:
                 self.proc = subprocess.Popen(
-                    argv, cwd=self.game.cwd, env=env, stdin=subprocess.DEVNULL, stdout=log,
+                    argv, cwd=self.game.cwd, env=env, stdin=subprocess.DEVNULL, stdout=sink.stdin,
                     stderr=subprocess.STDOUT, start_new_session=os.name != "nt",
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             except OSError as e:
                 self.set_state(phase="error", detail=f"launch failed: {e}")
                 raise
+        finally:
+            sink.stdin.close()
         self.launcher_pid, self.runtime_pid, self.caps = self.proc.pid, None, None
+        self.launcher_identity, self.runtime_identity = identity(self.launcher_pid), None
         self.connected_once = self.exit_posted = self.prepared = False
         self.set_state(phase="manual" if self.manual else "launcher open", launcher_pid=self.proc.pid,
                        runtime_pid=None, caps=None, verified=False, owned=True, exit_code=None, frame=None,
@@ -368,7 +397,8 @@ class _Worker(threading.Thread):
         self.need("capture")
         os.makedirs(os.path.dirname(path), exist_ok=True)
         reply = self.client.request("capture", path=path)
-        self.result("capture", ok=True, path=reply.get("path", path), ref=ref)
+        self.result("capture", ok=True, path=reply.get("path", path), ref=ref,
+                    captures=reply.get("captures", {}))
 
     def cmd_quit(self):
         self.need()
@@ -394,10 +424,10 @@ class _Worker(threading.Thread):
         info = P.read_endpoint_file(self.endpoint_file) if self.endpoint_file else None
         if (self.runtime_pid and info and info.get("pid") == self.runtime_pid
                 and info.get("session") == self.sid and P.pid_alive(self.runtime_pid)):
-            os.kill(self.runtime_pid, signal.SIGTERM)
+            terminate_verified(self.runtime_pid, self.runtime_identity)
             killed.append(self.runtime_pid)
         if self.proc and self.proc.poll() is None and self.proc.pid not in killed:
-            self.proc.kill()
+            terminate_verified(self.proc.pid, self.launcher_identity)
             killed.append(self.proc.pid)
         if not killed:
             raise P.ProtocolError("no verified process owned by this session is running")

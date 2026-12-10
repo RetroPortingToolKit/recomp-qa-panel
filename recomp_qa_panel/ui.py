@@ -62,42 +62,52 @@ class App:
 
         right = ttk.Frame(pw, padding=6)
         pw.add(right, weight=3)
+        self.game_section = ttk.LabelFrame(right, text="Game", padding=8)
+        self.game_section.pack(fill="both", expand=True)
+        self.case_section = ttk.LabelFrame(self.game_section, text="Check", padding=8)
+        self.case_section.pack(fill="both", expand=True)
+        right = self.case_section
         sess = ttk.LabelFrame(right, text="Test game (loaded case)", padding=6)
         sess.pack(fill="x")
         self.sess_var = tk.StringVar()
         ttk.Label(sess, textvariable=self.sess_var, justify="left", wraplength=820).pack(anchor="w")
         row = ttk.Frame(sess)
         row.pack(fill="x", pady=(6, 0))
+        self.session_tools = ttk.Frame(right)
         self.btn = {}
         for key, text, cmd in (("open", "Open launcher", self.open_launcher), ("resume", "Resume game", self.ctl.resume),
                                ("pause", "Pause", self.ctl.pause), ("restart", "Restart scenario", self.restart),
                                ("capture", "Capture", self.capture), ("close", "Close test game", self.ctl.close_game),
                                ("force", "Force close...", self.force_close), ("goto", "Show loaded case", self.goto_loaded)):
-            self.btn[key] = ttk.Button(row, text=text, command=cmd)
-            self.btn[key].pack(side="left", padx=(0, 4))
+            parent = self.session_tools if key in ("close", "force", "goto") else row
+            self.btn[key] = ttk.Button(parent, text=text, command=cmd)
+            if key not in ("close", "force", "goto"):
+                self.btn[key].pack(side="left", padx=(0, 4))
 
-        self.title_var = tk.StringVar()
-        ttk.Label(right, textvariable=self.title_var, font=("TkDefaultFont", 12, "bold")).pack(anchor="w", pady=(8, 2))
-        self.case_text = self._text(right, 9, readonly=True)
-        hdr = ttk.Frame(right)
-        hdr.pack(fill="x", pady=(6, 0))
-        ttk.Label(hdr, text="Notes to you (from the agent, read-only)").pack(side="left")
-        ttk.Button(hdr, text="Refresh", command=self.refresh_notes).pack(side="right")
-        self.agent_text = self._text(right, 4, readonly=True)
-        ttk.Label(right, text="Notes to agent (yours; saved with the verdict)").pack(anchor="w", pady=(6, 0))
-        self.owner_text = self._text(right, 5)
-        self.owner_text.bind("<<Modified>>", self._on_owner_modified)
         vrow = ttk.Frame(right)
-        vrow.pack(fill="x", pady=6)
+        vrow.pack(fill="x", pady=(6, 2))
         self.verdict_btns = [ttk.Button(vrow, text=v, command=lambda v=v: self.record_verdict(v)) for v in VERDICTS]
         for b in self.verdict_btns:
             b.pack(side="left", padx=(0, 4))
+        ttk.Label(right, text="Notes to agent (yours; saved with the verdict)").pack(anchor="w", pady=(4, 0))
+        self.owner_text = self._text(right, 5)
+        self.owner_text.bind("<<Modified>>", self._on_owner_modified)
+        hdr = ttk.Frame(right)
+        hdr.pack(fill="x", pady=(8, 0))
+        ttk.Label(hdr, text="Instructions and notes from the agent (read-only)").pack(side="left")
+        ttk.Button(hdr, text="Refresh", command=self.refresh_notes).pack(side="right")
+        self.case_text = self._text(right, 12, readonly=True)
+        self.agent_text = self.case_text  # one shared read-only surface
         ttk.Label(right, text="History").pack(anchor="w")
         self.hist = ttk.Treeview(right, columns=("time", "type", "verdict", "detail"), show="headings", height=7)
         for col, width in (("time", 150), ("type", 70), ("verdict", 80), ("detail", 520)):
             self.hist.heading(col, text=col.capitalize())
             self.hist.column(col, width=width, stretch=col == "detail")
         self.hist.pack(fill="both", expand=True)
+        tools = self.session_tools
+        tools.pack(fill="x", pady=(6, 0))
+        for key in ("close", "force", "goto"):
+            self.btn[key].pack(in_=tools, side="left", padx=(0, 4))
         bar = ttk.Frame(right)
         bar.pack(fill="x", pady=(6, 0))
         self.store_var = tk.StringVar()
@@ -119,15 +129,30 @@ class App:
     def _on_select(self, _event=None):
         sel = self.tree.selection()
         if sel and not sel[0].startswith("game:") and sel[0] != self.selected:
-            self.save_draft()
+            if not self.save_draft():
+                self.tree.selection_set(self.selected)
+                return
             self._show(sel[0])
 
     def _show(self, key):
         self.selected = key
         case = self.m.case(key)
         game = self.m.games[case.game]
-        self.title_var.set(case.label)
-        lines = [f"Game: {game.title}    Kind: {case.kind}" + (f"    Mode: {case.mode}" if case.mode else "")]
+        self.game_section.configure(text=game.title)
+        self.case_section.configure(text=case.label)
+        self._render_agent_notes()
+        self._loading = True
+        self.owner_text.configure(state="normal")
+        self._set_text(self.owner_text, self.store.drafts.get(key, ""))
+        self.owner_text.edit_modified(False)
+        self._loading = False
+        self._render_history()
+        self._refresh_session(force=True)
+
+    def _render_agent_notes(self):
+        case = self.m.case(self.selected)
+        game = self.m.games[case.game]
+        lines = []
         if case.prerequisites:
             lines += ["", "Prerequisites:"] + [f"  - {p}" for p in case.prerequisites]
         lines += ["", "Steps:"] + [f"  {i}. {s}" for i, s in enumerate(case.steps, 1)]
@@ -137,22 +162,10 @@ class App:
                           "follow the steps yourself. The panel cannot pause, prepare or capture this game."]
         elif case.kind == "launcher_only":
             lines += ["", "Launcher-only: check the launcher itself. No scene is prepared."]
-        if game.build:
-            lines += ["", "Build: " + ", ".join(f"{k}={v}" for k, v in game.build.items())]
-        self._set_text(self.case_text, "\n".join(lines))
-        self._render_agent_notes()
-        self._loading = True
-        self.owner_text.configure(state="normal")
-        self._set_text(self.owner_text, self.store.drafts.get(key, ""))
-        self.owner_text.edit_modified(False)
-        self.owner_text.configure(state="normal" if self.store.writable else "disabled")
-        self._loading = False
-        self._render_history()
-        self._refresh_session(force=True)
-
-    def _render_agent_notes(self):
-        case = self.m.case(self.selected)
-        self._set_text(self.agent_text, self.notes.for_case(case) or "(no notes from the agent)")
+        additional = self.notes.for_case(case)
+        if additional:
+            lines += ["", additional]
+        self._set_text(self.case_text, "\n".join(lines).strip())
         if self.notes.error:
             self.status(self.notes.error)
 
@@ -183,11 +196,15 @@ class App:
 
     def save_draft(self):
         self._draft_job = None
-        if self.selected and self.store.writable:
+        if self.selected:
             try:
                 self.store.set_draft(self.selected, self.owner_text.get("1.0", "end-1c"))
+                if self.store.recovery_path and not self.store.writable:
+                    self.status(f"This window's notes are preserved in {self.store.recovery_path}.")
             except OSError as e:
                 self.status(f"Draft not saved: {e}")
+                return False
+        return True
 
     def refresh_notes(self):
         self.notes.maybe_reload()
@@ -216,8 +233,12 @@ class App:
             b.state(["!disabled"] if self.store.writable else ["disabled"])
         if self.store.corrupt:
             self.status(f"{len(self.store.corrupt)} unreadable line(s) in the results file were kept as-is.")
+        if self.store.draft_notice:
+            self.status(self.store.draft_notice)
 
     def take_over(self):
+        if not self.save_draft():
+            return
         if self.store.take_over():
             self.store.reload()
             self._after_store_change()
@@ -228,6 +249,8 @@ class App:
                                              "Close it, then press Take over again.", parent=self.root)
 
     def reload_store(self):
+        if not self.save_draft():
+            return
         self.store.reload()
         self._after_store_change()
 
@@ -264,8 +287,11 @@ class App:
         self._set_text(self.owner_text, "")
         self.owner_text.edit_modified(False)
         self._loading = False
-        self.store.set_draft(key, "")
         msg = f"Saved {verdict} for {self.m.case(key).label}."
+        try:
+            self.store.set_draft(key, "")
+        except OSError as error:
+            msg += f" Verdict is saved; earlier draft could not be cleared: {error}."
         if loaded and self.ctl.can("capture"):
             self.ctl.capture(self._capture_path(), ref=ev["id"])
             msg += " Capture requested."
@@ -350,7 +376,7 @@ class App:
     def _on_result(self, key, p):
         cmd = p["cmd"]
         if cmd == "capture":
-            ev = {"capture": p["path"]} if p["ok"] else {"capture_error": p.get("error"), "capture_path": p.get("path")}
+            ev = {"capture": p["path"], "captures": p.get("captures", {})} if p["ok"] else {"capture_error": p.get("error"), "capture_path": p.get("path")}
             if self.store.writable:
                 self._append(key, "evidence", session=self.ctl.snapshot(), evidence=ev, ref=p.get("ref"))
         if cmd == "launch" and p["ok"] and self.store.writable:
@@ -405,12 +431,14 @@ class App:
 
     def on_close(self):
         """Save drafts, detach, leave any test game running."""
+        if not self.save_draft():
+            # Keep the window/text available when storage is unavailable.
+            return
         if self._pump_job:
             self.root.after_cancel(self._pump_job)
             self._pump_job = None
         if self._draft_job:
             self.root.after_cancel(self._draft_job)
-        self.save_draft()
         self.ctl.detach()
         self.store.close()
         self.root.destroy()
