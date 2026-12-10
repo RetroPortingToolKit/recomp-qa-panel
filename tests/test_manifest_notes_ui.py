@@ -105,6 +105,10 @@ class UiSmokeTest(TempDirCase):
         app._on_select()  # selecting a group never attempts to load it as a scenario
         self.assertEqual(app.selected, m.cases[0].key)
         self.assertIn("Fixed the door trigger", app.agent_text.get("1.0", "end"))
+        app.tree.selection_set("game:" + games[1].id)
+        app._on_select()
+        self.assertEqual(app.system_var.get(), "Second system")
+        self.assertEqual(m.case(app.selected).game, games[1].id)
         app.tree.selection_set("hud-layout@16x9")
         root.update()
         self.assertIn("Widescreen HUD anchoring", app.agent_text.get("1.0", "end"))

@@ -193,11 +193,17 @@ class App:
     # -- selection / detail ------------------------------------------------
     def _on_select(self, _event=None):
         sel = self.tree.selection()
-        if sel and self.m.case(sel[0]) and sel[0] != self.selected:
+        key = sel[0] if sel else None
+        if key and key.startswith("game:"):
+            gid = key[5:]
+            current = self.m.case(self.selected)
+            key = current.key if current and current.game == gid else next(
+                (case.key for case in self.m.cases if case.game == gid), None)
+        if key and self.m.case(key) and key != self.selected:
             if not self.save_draft():
                 self.tree.selection_set(self.selected)
                 return
-            self._show(sel[0])
+            self._show(key)
 
     def _on_double_click(self, event):
         key = self.tree.identify_row(event.y)
