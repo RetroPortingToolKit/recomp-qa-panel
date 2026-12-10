@@ -9,6 +9,10 @@ from .store import StoreReadOnly, utc_now
 PUMP_MS = 100       # drain of the controller's result queue (in-memory, no I/O)
 DRAFT_MS = 800      # debounce before a typed note is written to the drafts file
 VERDICTS = ("Pass", "Bug found", "Deferred", "Note")
+VERDICT_COLORS = {"Pass": ("#c6ebcf", "#164a2c", "#b2dfbd"),
+                  "Bug found": ("#f5c6c9", "#6b1f28", "#ecadb4"),
+                  "Deferred": ("#c9def6", "#183e68", "#b4ceed"),
+                  "Note": ("#e4e6e9", "#30343a", "#d3d6da")}
 
 
 class App:
@@ -48,6 +52,11 @@ class App:
     def _build(self):
         self.status_var = tk.StringVar()
         ttk.Label(self.root, textvariable=self.status_var, anchor="w", padding=(6, 2)).pack(side="bottom", fill="x")
+        opening = ttk.Frame(self.root, padding=(6, 6, 6, 0))
+        opening.pack(fill="x")
+        self.pause_on_open = tk.BooleanVar(value=True)
+        ttk.Checkbutton(opening, text="Pause when opened", variable=self.pause_on_open).pack(side="left")
+        ttk.Label(opening, text="Applies to new openings and restarts.").pack(side="left", padx=(12, 0))
         pw = ttk.Panedwindow(self.root, orient="horizontal")
         pw.pack(fill="both", expand=True)
         left = ttk.Frame(pw, padding=(6, 6, 0, 6))
@@ -59,6 +68,7 @@ class App:
         self.tree.tag_configure("loaded", font=("TkDefaultFont", 9, "bold"))
         self.tree.pack(fill="both", expand=True)
         self.tree.bind("<<TreeviewSelect>>", self._on_select)
+        self.tree.bind("<Double-1>", self._on_double_click)
 
         right = ttk.Frame(pw, padding=6)
         pw.add(right, weight=3)
@@ -86,7 +96,13 @@ class App:
 
         vrow = ttk.Frame(right)
         vrow.pack(fill="x", pady=(6, 2))
-        self.verdict_btns = [ttk.Button(vrow, text=v, command=lambda v=v: self.record_verdict(v)) for v in VERDICTS]
+        self.verdict_btns = []
+        for verdict in VERDICTS:
+            background, foreground, active = VERDICT_COLORS[verdict]
+            self.verdict_btns.append(tk.Button(vrow, text=verdict, background=background,
+                foreground=foreground, activebackground=active, activeforeground=foreground,
+                disabledforeground="#6b7076", padx=12, pady=4, relief="raised", borderwidth=1,
+                command=lambda v=verdict: self.record_verdict(v)))
         for b in self.verdict_btns:
             b.pack(side="left", padx=(0, 4))
         ttk.Label(right, text="Notes to agent (yours; saved with the verdict)").pack(anchor="w", pady=(4, 0))
@@ -133,6 +149,15 @@ class App:
                 self.tree.selection_set(self.selected)
                 return
             self._show(sel[0])
+
+    def _on_double_click(self, event):
+        key = self.tree.identify_row(event.y)
+        if key and not key.startswith("game:"):
+            self.tree.selection_set(key)
+            self._on_select()
+            if self.selected == key:      # keep unsaved notes if selection was refused
+                self.open_launcher()
+            return "break"
 
     def _show(self, key):
         self.selected = key
@@ -230,7 +255,7 @@ class App:
         else:
             self.store_var.set(f"Results: {self.store.events_path}")
         for b in self.verdict_btns:
-            b.state(["!disabled"] if self.store.writable else ["disabled"])
+            b.configure(state="normal" if self.store.writable else "disabled")
         if self.store.corrupt:
             self.status(f"{len(self.store.corrupt)} unreadable line(s) in the results file were kept as-is.")
         if self.store.draft_notice:
@@ -322,7 +347,7 @@ class App:
                                     "close, then press Open launcher again.", parent=self.root)
             return
         try:
-            self.ctl.open_launcher(case)
+            self.ctl.open_launcher(case, pause_on_open=self.pause_on_open.get())
         except SessionBusy as e:
             self.status(str(e))
             return
@@ -333,7 +358,7 @@ class App:
         caps = self.ctl.state.get("caps") or {}
         if caps.get("restart") == "relaunch_owner_play":
             self.status("The game will close and relaunch; press Play in the launcher again.")
-        self.ctl.restart()
+        self.ctl.restart(pause_on_open=self.pause_on_open.get())
 
     def force_close(self):
         s = self.ctl.state

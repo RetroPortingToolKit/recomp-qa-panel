@@ -6,6 +6,12 @@ there, uses Resume / Pause / Restart scenario / Capture, writes notes and record
 case. Games are driven through one standard protocol ([PROTOCOL.md](PROTOCOL.md)); builds
 without it run in manual mode.
 
+Double-click a check to open its launcher. The global **Pause when opened**
+option starts on; turn it off to resume automatically once preparation succeeds.
+It applies to new openings and restarts, leaving reattached games alone. A failed
+preparation stays paused. Pass, Bug found, Deferred and Note use green, soft red,
+blue and light gray buttons with contrasting text.
+
 ## Run
 
 ```

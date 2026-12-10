@@ -46,13 +46,13 @@ class Controller:
     def busy(self):
         return self.state is not None and self.state["phase"] != "exited"
 
-    def open_launcher(self, case):
+    def open_launcher(self, case, pause_on_open=True):
         if self.busy():
             raise SessionBusy(f"a test game is still open for {self.state['case_key']}")
         game = self.m.games[case.game]
         manual = case.kind == "manual" or game.endpoint == "none"
         self._start(new_session_id(), case, game, manual)
-        self._send("launch", relaunch=False)
+        self._send("launch", relaunch=False, pause_on_open=bool(pause_on_open))
 
     def _start(self, sid, case, game, manual, record=None):
         self._stop_worker()
@@ -115,10 +115,10 @@ class Controller:
     def force_close(self):
         self._send("force_close")
 
-    def restart(self):
+    def restart(self, pause_on_open=None):
         self.generation += 1           # replies from before the restart are now stale
         self.state["generation"] = self.generation
-        self._send("restart")
+        self._send("restart", pause_on_open=pause_on_open)
 
     def can(self, action):
         s = self.state
@@ -165,6 +165,8 @@ class _Worker(threading.Thread):
         self.prepared = self.reattached        # never re-prepare a game we merely re-attach to
         self.connected_once = self.exit_posted = self.pending_relaunch = self.relaunched = False
         self.quitting = False
+        self.pause_on_open = record.get("pause_on_open", True) if record else True
+        self.auto_resume_pending = False    # reattachment never changes a live game's controls
         self.st, self.last = {}, None
 
     # -- plumbing ----------------------------------------------------------
@@ -190,7 +192,8 @@ class _Worker(threading.Thread):
             "generation": self.gen, "manual": self.manual, "launcher_pid": self.launcher_pid,
             "runtime_pid": self.runtime_pid, "endpoint_file": self.endpoint_file,
             "runtime_identity": self.runtime_identity, "launcher_identity": self.launcher_identity,
-            "phase": self.st.get("phase"), "connected_once": self.connected_once, "updated": utc_now()})
+            "phase": self.st.get("phase"), "connected_once": self.connected_once,
+            "pause_on_open": self.pause_on_open, "updated": utc_now()})
 
     def run(self):
         while not self.stop.is_set():
@@ -268,6 +271,17 @@ class _Worker(threading.Thread):
             return
         self.set_state(phase=RUNTIME_PHASES.get(st.get("phase"), "error"), frame=st.get("frame"),
                        scene=st.get("scene"), input=st.get("input"), paused=st.get("paused"), detail="")
+        if self.auto_resume_pending and st.get("phase") in ("ready", "paused"):
+            if st.get("scene") == "failed":
+                self.auto_resume_pending = False
+            elif st.get("scene") in ("restored", "cold_start", "route_done", "none"):
+                self.auto_resume_pending = False
+                if self.caps.get("run_control"):
+                    try:
+                        self.cmd_resume()
+                        self.set_state(phase="running", input="live", paused=False)
+                    except P.ProtocolError as error:
+                        self.result("resume", ok=False, automatic=True, error=str(error))
 
     def attach(self, info):
         pid = info.get("pid")
@@ -331,7 +345,11 @@ class _Worker(threading.Thread):
         if cap and not self.caps.get(cap):
             raise P.ProtocolError(f"the game does not declare '{cap}'")
 
-    def cmd_launch(self, relaunch):
+    def cmd_launch(self, relaunch, pause_on_open=None):
+        if pause_on_open is not None:
+            self.pause_on_open = bool(pause_on_open)
+        self.auto_resume_pending = (not self.pause_on_open and not self.manual
+                                    and self.case.kind == "gameplay")
         root = self.ctl.work_root
         os.makedirs(self.sdir, exist_ok=True)
         self.endpoint_file = os.path.join(self.sdir, f"endpoint-{self.gen}.json")
@@ -391,16 +409,19 @@ class _Worker(threading.Thread):
         self.need()
         self.client.request("prepare", case=self.case.id, mode=self.case.mode, args=self.case.prepare)
         self.prepared = True
+        self.auto_resume_pending = not self.pause_on_open and self.case.kind == "gameplay"
         self.set_state(phase="preparing")
 
     def cmd_resume(self):
         self.need("run_control")
         self.client.request("resume")
+        self.auto_resume_pending = False
         self.result("resume", ok=True)
 
     def cmd_pause(self):
         self.need("run_control")
         self.client.request("pause")
+        self.auto_resume_pending = False
         self.result("pause", ok=True)
 
     def cmd_capture(self, path, ref=None):
@@ -413,11 +434,15 @@ class _Worker(threading.Thread):
     def cmd_quit(self):
         self.need()
         self.client.request("quit")
+        self.auto_resume_pending = False
         self.quitting = True
         self.result("quit", ok=True)
 
-    def cmd_restart(self):
+    def cmd_restart(self, pause_on_open=None):
         self.need()
+        self.auto_resume_pending = False
+        if pause_on_open is not None:
+            self.pause_on_open = bool(pause_on_open)
         how = self.caps["restart"]
         if how == "reprepare":
             self.cmd_prepare()

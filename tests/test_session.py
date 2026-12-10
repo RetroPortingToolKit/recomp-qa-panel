@@ -74,6 +74,26 @@ class SessionTests(TempDirCase):
         self.assertEqual(saved["verdict"], "Bug found")
         store.close()
 
+    def test_open_running_waits_for_preparation_and_restart_uses_new_choice(self):
+        ctl = self.controller("--prepare-seconds", "0.2")
+        ctl.open_launcher(self.m.cases[0], pause_on_open=False)
+        self.until(ctl, phase("running"))
+        self.assertEqual((ctl.state["scene"], ctl.state["input"]), ("restored", "live"))
+        ctl.restart(pause_on_open=True)
+        self.until(ctl, phase("ready"))
+        self.assertEqual(ctl.state["input"], "scripted")
+        ctl.restart(pause_on_open=False)
+        self.until(ctl, phase("running"))
+        self.assertEqual(ctl.state["input"], "live")
+        ctl.pause()
+        self.until(ctl, phase("paused"))
+        pid = ctl.state["runtime_pid"]
+        ctl.detach()
+        ctl = Controller(self.m, self.work)
+        self.assertEqual(ctl.reattach(), "c1")
+        self.until(ctl, lambda s, ev: s.get("verified") and s["phase"] == "paused")
+        self.assertEqual(ctl.state["runtime_pid"], pid)  # preference never resumes a reattached game
+
     def test_stale_generation_replies_discarded(self):
         ctl = self.controller("--capture-seconds", "1.0", "--prepare-seconds", "0.1")
         ctl.open_launcher(self.m.cases[0])
