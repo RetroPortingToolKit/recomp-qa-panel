@@ -24,7 +24,7 @@ class App:
         self._loading = False
         self._last_session_text = None
         root.title(f"QA panel - {manifest.title}")
-        root.geometry("1240x820")
+        root.geometry("1240x880")
         root.minsize(1060, 720)
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         root.bind("<FocusIn>", self._on_focus)
@@ -41,18 +41,18 @@ class App:
         frame = tk.Frame(parent, background="#dce3ee", padx=1, pady=1)
         frame.pack(fill="both", expand=readonly)
         t = tk.Text(frame, height=height, wrap="word", relief="flat", borderwidth=0,
-                    font=(self.font_family, 10), background="#f7f9fc" if readonly else "#ffffff",
-                    foreground="#465770", insertbackground="#245edb", padx=12, pady=10,
+                    font=(self.font_family, 12), background="#f7f9fc" if readonly else "#ffffff",
+                    foreground="#25282e", insertbackground="#25282e", padx=12, pady=10,
                     spacing1=3, spacing3=3, highlightthickness=1,
                     highlightbackground="#f7f9fc" if readonly else "#ffffff",
                     highlightcolor="#8caef7", selectbackground="#dce8ff")
-        t.pack(side="left", fill="both", expand=True)
-        t.tag_configure("section", font=(self.font_family, 10, "bold"), foreground="#253957",
+        t.tag_configure("section", font=(self.font_family, 12, "bold"), foreground="#25282e",
                         spacing1=8, spacing3=4)
         if readonly:
             scroll = ttk.Scrollbar(frame, orient="vertical", command=t.yview)
             scroll.pack(side="right", fill="y")
             t.configure(yscrollcommand=scroll.set, state="disabled")
+        t.pack(side="left", fill="both", expand=True)
         return t
 
     def _set_text(self, widget, text):
@@ -75,13 +75,13 @@ class App:
         style = ttk.Style(self.root)
         style.theme_use("clam")
         style.configure("Review.TPanedwindow", background="#f1f4f9")
-        style.configure("Review.Treeview", font=(self.font_family, 10), rowheight=32,
-                        background="#ffffff", fieldbackground="#ffffff", foreground="#465770",
+        style.configure("Review.Treeview", font=(self.font_family, 12), rowheight=36,
+                        background="#ffffff", fieldbackground="#ffffff", foreground="#25282e",
                         borderwidth=0, relief="flat", indent=18)
-        style.configure("Review.Treeview.Heading", font=(self.font_family, 9, "bold"),
-                        background="#f7f9fc", foreground="#63748e", padding=(8, 10), relief="flat")
+        style.configure("Review.Treeview.Heading", font=(self.font_family, 10, "bold"),
+                        background="#f7f9fc", foreground="#505965", padding=(8, 10), relief="flat")
         style.map("Review.Treeview", background=[("selected", "#e5edfc")],
-                  foreground=[("selected", "#204d9e")])
+                  foreground=[("selected", "#20242a")])
         style.map("Review.Treeview.Heading", background=[("active", "#edf1f7")])
         style.configure("Vertical.TScrollbar", arrowsize=12, width=12, troughcolor="#f7f9fc",
                         background="#d6dfea", borderwidth=0)
@@ -97,7 +97,7 @@ class App:
         options.pack(side="right")
         self.pause_on_open = tk.BooleanVar(value=False)
         self.skip_launcher = tk.BooleanVar(value=False)
-        self.pause_toggle = ToggleButton(options, text="Paused", variable=self.pause_on_open)
+        self.pause_toggle = ToggleButton(options, text="Pause on Start", variable=self.pause_on_open)
         self.pause_toggle.pack(side="left", padx=(0, 10))
         self.skip_checkbox = ToggleButton(options, text="Skip Launcher", variable=self.skip_launcher,
                                          command=lambda: self._refresh_session(force=True))
@@ -114,8 +114,8 @@ class App:
         sidebar_header.pack(fill="x")
         tk.Label(sidebar_header, text="Scenarios", font=(self.font_family, 12, "bold"),
                  background="#ffffff", foreground="#263c5c").pack(anchor="w")
-        tk.Label(sidebar_header, text="Select a check to review", font=(self.font_family, 9),
-                 background="#ffffff", foreground="#78869a").pack(anchor="w", pady=(3, 0))
+        tk.Label(sidebar_header, text="Select a check to review", font=(self.font_family, 10),
+                 background="#ffffff", foreground="#5b6470").pack(anchor="w", pady=(3, 0))
         tree_frame = tk.Frame(left, background="#ffffff")
         tree_frame.pack(fill="both", expand=True)
         self.tree = ttk.Treeview(tree_frame, columns=("verdict",), selectmode="browse", style="Review.Treeview")
@@ -123,9 +123,9 @@ class App:
         self.tree.heading("verdict", text="RESULT")
         self.tree.column("#0", width=250, minwidth=180)
         self.tree.column("verdict", width=85, stretch=False, anchor="center")
-        self.tree.tag_configure("loaded", font=(self.font_family, 10, "bold"))
-        self.tree.tag_configure("game", font=(self.font_family, 10, "bold"), foreground="#2a3e5d")
-        self.tree.tag_configure("system", font=(self.font_family, 9, "bold"), foreground="#6d7e97")
+        self.tree.tag_configure("loaded", font=(self.font_family, 12, "bold"))
+        self.tree.tag_configure("game", font=(self.font_family, 12, "bold"), foreground="#25282e")
+        self.tree.tag_configure("system", font=(self.font_family, 10, "bold"), foreground="#555e6b")
         self.tree.pack(side="left", fill="both", expand=True)
         tree_scroll = ttk.Scrollbar(tree_frame, orient="vertical", command=self.tree.yview)
         tree_scroll.pack(side="right", fill="y")
@@ -141,8 +141,8 @@ class App:
         game_header = tk.Frame(self.game_section, background="#ffffff", padx=22, pady=14)
         game_header.pack(fill="x")
         self.system_var, self.game_title, self.case_title = tk.StringVar(), tk.StringVar(), tk.StringVar()
-        self.system_label = tk.Label(game_header, textvariable=self.system_var, font=(self.font_family, 9, "bold"),
-                                     background="#ffffff", foreground="#5174a9")
+        self.system_label = tk.Label(game_header, textvariable=self.system_var, font=(self.font_family, 10, "bold"),
+                                     background="#ffffff", foreground="#555e6b")
         self.system_label.pack(anchor="w")
         self.game_title_label = tk.Label(game_header, textvariable=self.game_title,
                  font=(self.font_family, 20, "bold"), background="#ffffff", foreground="#1b2e4b")
@@ -156,8 +156,8 @@ class App:
         sess = tk.Frame(right, background="#ffffff")
         sess.pack(fill="x")
         self.sess_var = tk.StringVar()
-        tk.Label(sess, textvariable=self.sess_var, font=(self.font_family, 10), wraplength=460,
-                 background="#f0f4fa", foreground="#5b6e8b", padx=10, pady=6,
+        tk.Label(sess, textvariable=self.sess_var, font=(self.font_family, 11), wraplength=460,
+                 background="#f0f4fa", foreground="#454e5b", padx=10, pady=6,
                  justify="left").pack(side="left", anchor="w")
         self._button(sess, "Details", self._toggle_details, small=True).pack(side="right")
         self.details_var = tk.StringVar()
@@ -187,14 +187,14 @@ class App:
                 command=lambda v=verdict: self.record_verdict(v)))
         for b in self.verdict_btns:
             b.pack(side="left", padx=(0, 4))
-        tk.Label(right, text="Notes to agent", font=(self.font_family, 10, "bold"),
-                 background="#ffffff", foreground="#3a4e6c").pack(anchor="w", pady=(10, 5))
+        tk.Label(right, text="Notes to agent", font=(self.font_family, 11, "bold"),
+                 background="#ffffff", foreground="#343b46").pack(anchor="w", pady=(10, 5))
         self.owner_text = self._text(right, 3)
         self.owner_text.bind("<<Modified>>", self._on_owner_modified)
         hdr = tk.Frame(right, background="#ffffff")
         hdr.pack(fill="x", pady=(8, 4))
-        tk.Label(hdr, text="Instructions and agent notes", font=(self.font_family, 10, "bold"),
-                 background="#ffffff", foreground="#3a4e6c").pack(side="left")
+        tk.Label(hdr, text="Instructions and agent notes", font=(self.font_family, 11, "bold"),
+                 background="#ffffff", foreground="#343b46").pack(side="left")
         self._button(hdr, "Refresh", self.refresh_notes, small=True).pack(side="right")
         self.case_text = self._text(right, 5, readonly=True)
         self.agent_text = self.case_text
