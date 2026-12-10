@@ -170,12 +170,9 @@ class App:
         self.btn = {}
         for key, text, cmd in (("open", "Open launcher", self.open_launcher), ("resume", "Resume game", self.ctl.resume),
                                ("pause", "Pause", self.ctl.pause), ("restart", "Restart", self.restart),
-                               ("capture", "Capture", self.capture), ("close", "Close game", self.ctl.close_game),
-                               ("force", "Force close...", self.force_close), ("goto", "Back to running test", self.goto_loaded)):
-            parent = self.session_tools if key in ("close", "force", "goto") else row
-            self.btn[key] = self._button(parent, text, cmd, primary=key == "open", small=parent == self.session_tools)
-            if parent == row:
-                self.btn[key].pack(side="left", padx=(0, 4))
+                               ("capture", "Capture", self.capture), ("force", "Force close", self.force_close)):
+            self.btn[key] = self._button(row, text, cmd, primary=key == "open")
+            self.btn[key].pack(side="left", padx=(0, 4))
 
         vrow = tk.Frame(right, background="#ffffff")
         vrow.pack(fill="x", pady=(4, 0))
@@ -207,8 +204,6 @@ class App:
         self.hist.pack(fill="both", expand=True)
         tools = self.session_tools
         tools.pack(fill="x", pady=(8, 0))
-        for key in ("close", "force"):
-            self.btn[key].pack(in_=tools, side="left", padx=(0, 4))
         self._button(tools, "History", self._toggle_history, small=True).pack(side="right")
         bar = tk.Frame(right, background="#ffffff")
         bar.pack(fill="x", pady=(4, 0))
@@ -490,17 +485,9 @@ class App:
         self.ctl.restart(pause_on_open=self.pause_on_open.get(), skip_launcher=self._skip_selected_launcher())
 
     def force_close(self):
-        s = self.ctl.state
-        pids = ", ".join(str(p) for p in {s.get("runtime_pid"), s.get("launcher_pid")} if p)
-        if messagebox.askyesno("Force close", f"Terminate the test game process ({pids})? Unsaved game "
-                               "state is lost. Use this only if Close test game does not work.",
+        if messagebox.askyesno("Force close", "Force the test game to close? Unsaved progress will be lost.",
                                icon="warning", parent=self.root):
             self.ctl.force_close()
-
-    def goto_loaded(self):
-        if self.ctl.state and self.tree.exists(self.ctl.state["case_key"]):
-            self.tree.selection_set(self.ctl.state["case_key"])
-            self.tree.see(self.ctl.state["case_key"])
 
     def _mark_loaded(self):
         key = self.ctl.state["case_key"] if self.ctl.state else None
@@ -586,11 +573,7 @@ class App:
         self.skip_checkbox.state(["!disabled"] if direct_available else ["disabled"])
         self.btn["open"].configure(text="Open game" if self._skip_selected_launcher() else "Open launcher")
         self.btn["open"].state(["!disabled"] if self.selected else ["disabled"])
-        self.btn["goto"].state(["!disabled"] if s else ["disabled"])
-        self.btn["goto"].pack_forget()
-        if s and s["phase"] != "exited" and s["case_key"] != self.selected:
-            self.btn["goto"].pack(side="left", after=self.btn["force"], padx=(0, 4))
-        for key in ("resume", "pause", "restart", "capture", "close", "force"):
+        for key in ("resume", "pause", "restart", "capture", "force"):
             enabled = self.ctl.can(key)
             if key == "resume":
                 enabled = enabled and s["phase"] in ("ready", "paused", "error")

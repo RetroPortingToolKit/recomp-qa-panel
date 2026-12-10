@@ -20,6 +20,10 @@ shapes, soft green/red/blue/gray colors and contrasting text. A dark header,
 white content cards, clear title hierarchy and rounded runtime controls keep
 the rest of the window consistent with those buttons.
 
+Capture saves a PNG screenshot of the running game into that scenario's review
+history. Force close sits beside Capture and asks for confirmation before
+terminating the test game.
+
 ## Run
 
 ```
