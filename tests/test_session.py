@@ -100,6 +100,11 @@ class SessionTests(TempDirCase):
         first = ctl.state["runtime_pid"]
         self.assertNotEqual(first, ctl.state["launcher_pid"])
         self.assertEqual(ctl.state["caps"]["restart"], "relaunch")
+        ctl.detach()
+        ctl = Controller(self.m, self.work)
+        self.assertEqual(ctl.reattach(), "c1")
+        self.until(ctl, lambda s, ev: s.get("verified") and s["phase"] == "ready")
+        self.assertEqual(ctl.state["runtime_pid"], first)
         ctl.restart()
         ev = self.until(ctl, lambda s, ev: s["phase"] == "ready" and s["runtime_pid"] not in (None, first),
                         allow=("exited",))

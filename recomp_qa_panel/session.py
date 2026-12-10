@@ -379,6 +379,7 @@ class _Worker(threading.Thread):
         self.launcher_pid, self.runtime_pid, self.caps = self.proc.pid, None, None
         self.launcher_identity, self.runtime_identity = identity(self.launcher_pid), None
         self.connected_once = self.exit_posted = self.prepared = self.quitting = False
+        self.reattached = False      # this generation is a fresh launch, even after panel reattachment
         self.set_state(phase="manual" if self.manual else "launcher open", launcher_pid=self.proc.pid,
                        runtime_pid=None, caps=None, verified=False, owned=True, exit_code=None, frame=None,
                        scene=None, input=None, paused=None, detail="")
