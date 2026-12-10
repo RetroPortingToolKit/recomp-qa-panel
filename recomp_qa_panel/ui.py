@@ -5,6 +5,7 @@ from tkinter import messagebox, ttk
 
 from .session import SessionBusy
 from .store import StoreReadOnly, utc_now
+from .widgets import PillButton
 
 PUMP_MS = 100       # drain of the controller's result queue (in-memory, no I/O)
 DRAFT_MS = 800      # debounce before a typed note is written to the drafts file
@@ -52,37 +53,58 @@ class App:
     def _build(self):
         self.status_var = tk.StringVar()
         ttk.Label(self.root, textvariable=self.status_var, anchor="w", padding=(6, 2)).pack(side="bottom", fill="x")
-        opening = ttk.Frame(self.root, padding=(6, 6, 6, 0))
+        style = ttk.Style(self.root)
+        style.configure("Opening.TCheckbutton", font=("TkDefaultFont", 11), padding=(8, 8))
+        style.configure("Review.Treeview", font=("TkDefaultFont", 10), rowheight=28)
+        style.configure("Game.TLabelframe.Label", font=("TkDefaultFont", 13, "bold"))
+        style.configure("Scenario.TLabelframe.Label", font=("TkDefaultFont", 10, "bold"))
+        opening = ttk.Frame(self.root, padding=(16, 10, 16, 8))
         opening.pack(fill="x")
-        self.pause_on_open = tk.BooleanVar(value=True)
-        ttk.Checkbutton(opening, text="Pause when opened", variable=self.pause_on_open).pack(side="left")
-        ttk.Label(opening, text="Applies to new openings and restarts.").pack(side="left", padx=(12, 0))
+        ttk.Label(opening, text="Review checks", font=("TkDefaultFont", 15, "bold")).pack(side="left")
+        options = ttk.Frame(opening)
+        options.pack(side="right")
+        self.pause_on_open = tk.BooleanVar(value=False)
+        self.skip_launcher = tk.BooleanVar(value=False)
+        ttk.Checkbutton(options, text="Pause when opened", variable=self.pause_on_open,
+                        style="Opening.TCheckbutton").pack(side="left", padx=(0, 12))
+        self.skip_checkbox = ttk.Checkbutton(options, text="Skip launcher on boot", variable=self.skip_launcher,
+                        style="Opening.TCheckbutton", command=lambda: self._refresh_session(force=True))
+        self.skip_checkbox.pack(side="left")
         pw = ttk.Panedwindow(self.root, orient="horizontal")
         pw.pack(fill="both", expand=True)
-        left = ttk.Frame(pw, padding=(6, 6, 0, 6))
+        left = ttk.Frame(pw, padding=(12, 4, 8, 12))
         pw.add(left, weight=1)
-        self.tree = ttk.Treeview(left, columns=("verdict",), selectmode="browse")
-        self.tree.heading("#0", text="Case")
-        self.tree.heading("verdict", text="Latest verdict")
-        self.tree.column("verdict", width=100, stretch=False)
-        self.tree.tag_configure("loaded", font=("TkDefaultFont", 9, "bold"))
+        self.tree = ttk.Treeview(left, columns=("verdict",), selectmode="browse", style="Review.Treeview")
+        self.tree.heading("#0", text="Games and scenarios")
+        self.tree.heading("verdict", text="Result")
+        self.tree.column("#0", width=270, minwidth=190)
+        self.tree.column("verdict", width=85, stretch=False, anchor="center")
+        self.tree.tag_configure("loaded", font=("TkDefaultFont", 10, "bold"))
+        self.tree.tag_configure("system", font=("TkDefaultFont", 10, "bold"))
         self.tree.pack(fill="both", expand=True)
         self.tree.bind("<<TreeviewSelect>>", self._on_select)
         self.tree.bind("<Double-1>", self._on_double_click)
 
-        right = ttk.Frame(pw, padding=6)
+        right = ttk.Frame(pw, padding=(4, 4, 12, 12))
         pw.add(right, weight=3)
-        self.game_section = ttk.LabelFrame(right, text="Game", padding=8)
+        self.game_section = ttk.LabelFrame(right, text="Game", padding=12, style="Game.TLabelframe")
         self.game_section.pack(fill="both", expand=True)
-        self.case_section = ttk.LabelFrame(self.game_section, text="Check", padding=8)
+        self.system_var = tk.StringVar()
+        self.system_label = ttk.Label(self.game_section, textvariable=self.system_var, foreground="#5c6470")
+        self.system_label.pack(anchor="w", pady=(0, 8))
+        self.case_section = ttk.LabelFrame(self.game_section, text="Scenario", padding=12, style="Scenario.TLabelframe")
         self.case_section.pack(fill="both", expand=True)
         right = self.case_section
-        sess = ttk.LabelFrame(right, text="Test game (loaded case)", padding=6)
+        sess = ttk.Frame(right)
         sess.pack(fill="x")
         self.sess_var = tk.StringVar()
-        ttk.Label(sess, textvariable=self.sess_var, justify="left", wraplength=820).pack(anchor="w")
-        row = ttk.Frame(sess)
-        row.pack(fill="x", pady=(6, 0))
+        ttk.Label(sess, textvariable=self.sess_var, font=("TkDefaultFont", 11), wraplength=660).pack(side="left", anchor="w")
+        ttk.Button(sess, text="Details", command=self._toggle_details).pack(side="right")
+        self.details_var = tk.StringVar()
+        self.session_details = ttk.Frame(right, padding=(0, 6))
+        ttk.Label(self.session_details, textvariable=self.details_var, wraplength=760, justify="left").pack(anchor="w")
+        row = self.runtime_row = ttk.Frame(right)
+        row.pack(fill="x", pady=(12, 0))
         self.session_tools = ttk.Frame(right)
         self.btn = {}
         for key, text, cmd in (("open", "Open launcher", self.open_launcher), ("resume", "Resume game", self.ctl.resume),
@@ -99,23 +121,22 @@ class App:
         self.verdict_btns = []
         for verdict in VERDICTS:
             background, foreground, active = VERDICT_COLORS[verdict]
-            self.verdict_btns.append(tk.Button(vrow, text=verdict, background=background,
-                foreground=foreground, activebackground=active, activeforeground=foreground,
-                disabledforeground="#6b7076", padx=12, pady=4, relief="raised", borderwidth=1,
+            self.verdict_btns.append(PillButton(vrow, text=verdict, background=background,
+                foreground=foreground, activebackground=active,
                 command=lambda v=verdict: self.record_verdict(v)))
         for b in self.verdict_btns:
             b.pack(side="left", padx=(0, 4))
-        ttk.Label(right, text="Notes to agent (yours; saved with the verdict)").pack(anchor="w", pady=(4, 0))
-        self.owner_text = self._text(right, 5)
+        ttk.Label(right, text="Notes to agent").pack(anchor="w", pady=(12, 4))
+        self.owner_text = self._text(right, 4)
         self.owner_text.bind("<<Modified>>", self._on_owner_modified)
         hdr = ttk.Frame(right)
         hdr.pack(fill="x", pady=(8, 0))
-        ttk.Label(hdr, text="Instructions and notes from the agent (read-only)").pack(side="left")
+        ttk.Label(hdr, text="Instructions and agent notes").pack(side="left")
         ttk.Button(hdr, text="Refresh", command=self.refresh_notes).pack(side="right")
-        self.case_text = self._text(right, 12, readonly=True)
+        self.case_text = self._text(right, 6, readonly=True)
         self.agent_text = self.case_text  # one shared read-only surface
-        ttk.Label(right, text="History").pack(anchor="w")
-        self.hist = ttk.Treeview(right, columns=("time", "type", "verdict", "detail"), show="headings", height=7)
+        self.history_frame = ttk.Frame(right)
+        self.hist = ttk.Treeview(self.history_frame, columns=("time", "type", "verdict", "detail"), show="headings", height=4)
         for col, width in (("time", 150), ("type", 70), ("verdict", 80), ("detail", 520)):
             self.hist.heading(col, text=col.capitalize())
             self.hist.column(col, width=width, stretch=col == "detail")
@@ -124,6 +145,7 @@ class App:
         tools.pack(fill="x", pady=(6, 0))
         for key in ("close", "force", "goto"):
             self.btn[key].pack(in_=tools, side="left", padx=(0, 4))
+        ttk.Button(tools, text="History", command=self._toggle_history).pack(side="right")
         bar = ttk.Frame(right)
         bar.pack(fill="x", pady=(6, 0))
         self.store_var = tk.StringVar()
@@ -133,18 +155,45 @@ class App:
 
     def _fill_tree(self):
         self.tree.delete(*self.tree.get_children())
+        systems = {game.system or "Other" for gid, game in self.m.games.items()
+                   if any(case.game == gid for case in self.m.cases)}
+        groups = {}
         for gid, game in self.m.games.items():
             cases = [c for c in self.m.cases if c.game == gid]
             if cases:
-                self.tree.insert("", "end", iid="game:" + gid, text=game.title, open=True)
+                parent = ""
+                if len(systems) > 1:
+                    system = game.system or "Other"
+                    if system not in groups:
+                        groups[system] = "system:" + str(len(groups))
+                        self.tree.insert("", "end", iid=groups[system], text=system, open=True, tags=("system",))
+                    parent = groups[system]
+                self.tree.insert(parent, "end", iid="game:" + gid, text=game.title, open=True)
             for c in cases:
                 self.tree.insert("game:" + gid, "end", iid=c.key, text=c.label,
                                  values=(self.store.latest_verdict(c.key) or "-",))
 
+    def _toggle_details(self):
+        if self.session_details.winfo_manager():
+            self.session_details.pack_forget()
+        else:
+            self.session_details.pack(before=self.runtime_row, fill="x")
+
+    def _toggle_history(self):
+        if self.history_frame.winfo_manager():
+            self.history_frame.pack_forget()
+        else:
+            self.history_frame.pack(before=self.session_tools, fill="both", expand=True, pady=(8, 0))
+
+    def _skip_selected_launcher(self):
+        case = self.m.case(self.selected)
+        return bool(case and case.kind != "launcher_only" and
+                    self.m.games[case.game].launch_direct and self.skip_launcher.get())
+
     # -- selection / detail ------------------------------------------------
     def _on_select(self, _event=None):
         sel = self.tree.selection()
-        if sel and not sel[0].startswith("game:") and sel[0] != self.selected:
+        if sel and self.m.case(sel[0]) and sel[0] != self.selected:
             if not self.save_draft():
                 self.tree.selection_set(self.selected)
                 return
@@ -152,7 +201,7 @@ class App:
 
     def _on_double_click(self, event):
         key = self.tree.identify_row(event.y)
-        if key and not key.startswith("game:"):
+        if key and self.m.case(key):
             self.tree.selection_set(key)
             self._on_select()
             if self.selected == key:      # keep unsaved notes if selection was refused
@@ -164,6 +213,10 @@ class App:
         case = self.m.case(key)
         game = self.m.games[case.game]
         self.game_section.configure(text=game.title)
+        self.system_var.set(game.system)
+        self.system_label.pack_forget()
+        if game.system:
+            self.system_label.pack(before=self.case_section, anchor="w", pady=(0, 8))
         self.case_section.configure(text=case.label)
         self._render_agent_notes()
         self._loading = True
@@ -253,7 +306,7 @@ class App:
                                f"{self.store.conflict}. Reload store to continue in the main file.")
             self.reload_btn.pack(side="right")
         else:
-            self.store_var.set(f"Results: {self.store.events_path}")
+            self.store_var.set("Results saved locally.")
         for b in self.verdict_btns:
             b.configure(state="normal" if self.store.writable else "disabled")
         if self.store.corrupt:
@@ -347,18 +400,19 @@ class App:
                                     "close, then press Open launcher again.", parent=self.root)
             return
         try:
-            self.ctl.open_launcher(case, pause_on_open=self.pause_on_open.get())
+            self.ctl.open_launcher(case, pause_on_open=self.pause_on_open.get(),
+                                   skip_launcher=self._skip_selected_launcher())
         except SessionBusy as e:
             self.status(str(e))
             return
         self._mark_loaded()
-        self.status(f"Opening the launcher for '{case.label}'.")
+        self.status("Opening game..." if self._skip_selected_launcher() else "Opening launcher...")
 
     def restart(self):
         caps = self.ctl.state.get("caps") or {}
-        if caps.get("restart") == "relaunch_owner_play":
+        if caps.get("restart") == "relaunch_owner_play" and not self._skip_selected_launcher():
             self.status("The game will close and relaunch; press Play in the launcher again.")
-        self.ctl.restart(pause_on_open=self.pause_on_open.get())
+        self.ctl.restart(pause_on_open=self.pause_on_open.get(), skip_launcher=self._skip_selected_launcher())
 
     def force_close(self):
         s = self.ctl.state
@@ -414,21 +468,23 @@ class App:
                                                    if p["ok"] else f"failed - {p.get('error')}"))
 
     def _hint(self, s):
+        if s["phase"] == "exited":
+            return "Game closed."
         if s["manual"]:
-            return "Manual control: use the game window yourself; the panel cannot pause or capture this game."
-        scene = s.get("scene")
-        if s["phase"] == "preparing":
-            return "Preparing the scene..."
-        if s["phase"] == "ready":
-            return {"cold_start": "The saved scene could not be restored; the game cold-started. "
-                                  "Reach the scene by hand, then Resume game.",
-                    "failed": "Preparation failed; reach the scene by hand."}.get(scene, "Scene ready: press Resume game.")
-        return s.get("detail") or ""
+            return "Use the game window's own controls."
+        if s.get("scene") == "failed":
+            return "The scenario could not be prepared."
+        return {"launcher open": "Choose Play in the launcher." if not s.get("skip_launcher") else "Starting game...",
+                "starting": "Starting game...", "preparing": "Preparing scenario...",
+                "ready": "Paused. Resume when you're ready.", "running": "Playing.",
+                "paused": "Paused.", "exited": "Game closed.",
+                "error": "Connection needs attention."}.get(s["phase"], "")
 
     def _refresh_session(self, force=False):
         s = self.ctl.state
         if not s:
-            text = "No test game open. Select a case and press Open launcher."
+            text = "Double-click a scenario to begin."
+            details = "Results: " + self.store.events_path
         else:
             case = self.m.case(s["case_key"])
             bits = [f"Loaded: {case.label if case else s['case_key']}", f"Phase: {s['phase']}"]
@@ -439,16 +495,30 @@ class App:
             if caps:
                 ctl = [n for n in ("run_control", "capture") if caps[n]] + [f"restart={caps['restart']}"]
                 bits.append("game declares: " + ", ".join(ctl))
-            hint, detail = self._hint(s), s.get("detail") or ""
-            text = "   |   ".join(bits) + "\n" + hint + (f"\n{detail}" if detail and detail != hint else "")
+            text = self._hint(s)
+            if s["phase"] != "exited" and s["case_key"] != self.selected:
+                text = "Another scenario is open: " + (case.label if case else "test game")
+            details = "\n".join(bits) + ("\n" + s["detail"] if s.get("detail") else "")
+            details += "\nResults: " + self.store.events_path
+        self.details_var.set(details)
         if text == self._last_session_text and not force:
             return
         self._last_session_text = text
         self.sess_var.set(text)
+        selected_case = self.m.case(self.selected)
+        direct_available = bool(selected_case and selected_case.kind != "launcher_only" and
+                                self.m.games[selected_case.game].launch_direct)
+        self.skip_checkbox.state(["!disabled"] if direct_available else ["disabled"])
+        self.btn["open"].configure(text="Open game" if self._skip_selected_launcher() else "Open launcher")
         self.btn["open"].state(["!disabled"] if self.selected else ["disabled"])
         self.btn["goto"].state(["!disabled"] if s else ["disabled"])
         for key in ("resume", "pause", "restart", "capture", "close", "force"):
-            self.btn[key].state(["!disabled"] if self.ctl.can(key) else ["disabled"])
+            enabled = self.ctl.can(key)
+            if key == "resume":
+                enabled = enabled and s["phase"] in ("ready", "paused", "error")
+            elif key == "pause":
+                enabled = enabled and s["phase"] in ("running", "error")
+            self.btn[key].state(["!disabled"] if enabled else ["disabled"])
         self._mark_loaded()
 
     def status(self, msg):

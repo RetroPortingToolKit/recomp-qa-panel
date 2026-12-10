@@ -6,11 +6,17 @@ there, uses Resume / Pause / Restart scenario / Capture, writes notes and record
 case. Games are driven through one standard protocol ([PROTOCOL.md](PROTOCOL.md)); builds
 without it run in manual mode.
 
-Double-click a check to open its launcher. The global **Pause when opened**
-option starts on; turn it off to resume automatically once preparation succeeds.
-It applies to new openings and restarts, leaving reattached games alone. A failed
-preparation stays paused. Pass, Bug found, Deferred and Note use green, soft red,
-blue and light gray buttons with contrasting text.
+Double-click a scenario to open it. **Pause when opened** and **Skip launcher on
+boot** sit at the top right and both default off. With pause off, a prepared
+scenario continues automatically. Reattached games are left alone; a failed
+preparation stays paused. Skip launcher uses the manifest's optional direct
+launch command and is unavailable for launcher-only checks or unsupported games.
+
+The sidebar groups systems, games and scenarios; a panel containing just one
+system starts at the game level. The preview identifies the system separately
+from the game name. Status is a short description, with technical information
+and event history behind Details and History. Verdict buttons keep rounded
+shapes, soft green/red/blue/gray colors and contrasting text.
 
 ## Run
 
@@ -33,7 +39,9 @@ Closing the panel leaves the game running; reopening it re-attaches to that game
      or `../` resolve from the manifest directory), optional `cwd` (default: manifest directory),
      `env`, `endpoint` (`review` | `none`), `build` (identity strings), `seed` (`once`: one profile
      reused across sessions; `reset`: fresh profile per session), optional `seed_dir` copied into
-     a new profile.
+     a new profile. `system` supplies the friendly platform name; keep `title`
+     as the game name alone. Optional `launch_direct` is another argv template
+     using the engine's existing direct-start interface and the same profile.
    - `cases[]`: `id`, `game`, `title`, `steps[]`, `expected`, `prerequisites[]`, optional `mode`
      (same `id` may appear once per mode), `kind` (`gameplay` | `launcher_only` | `manual`),
      `prepare` (object passed to the game's `prepare` unchanged).

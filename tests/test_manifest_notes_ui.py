@@ -10,6 +10,16 @@ EXAMPLE = os.path.join(ROOT, "examples", "manifest.json")
 
 
 class ManifestTests(TempDirCase):
+    def test_direct_launch_is_explicit_and_retains_profile_expansion(self):
+        game = fake_game("g")
+        game.update(system="Game Boy", launch_direct=["{python}", "./run.py", "--profile", "{profile_dir}"])
+        m = load_manifest(self.write_manifest([game], [case("c", "g")]))
+        self.assertEqual(m.games["g"].system, "Game Boy")
+        argv = launch_argv(m.games["g"], m.dir, {"profile_dir": "review-profile"}, direct=True)
+        self.assertEqual(argv[-2:], ["--profile", "review-profile"])
+        self.assertEqual(argv[1], os.path.join(m.dir, "run.py"))
+        self.assertNotEqual(argv, launch_argv(m.games["g"], m.dir, {}))
+
     def test_example_manifest(self):
         m = load_manifest(EXAMPLE)
         keys = [c.key for c in m.cases]
@@ -80,6 +90,20 @@ class UiSmokeTest(TempDirCase):
         app = App(root, m, os.path.join(self.dir, "work"), store, AgentNotes(m.agent_notes_file),
                   Controller(m, os.path.join(self.dir, "work")))
         root.update()
+        self.assertFalse(app.pause_on_open.get())
+        self.assertFalse(app.skip_launcher.get())
+        self.assertFalse(app.session_details.winfo_manager())
+        self.assertFalse(app.history_frame.winfo_manager())
+        self.assertFalse(any(key.startswith("system:") for key in app.tree.get_children()))
+        games = list(m.games.values())
+        games[0].system = "First system"
+        games[1].system = "Second system"
+        app._fill_tree()
+        self.assertTrue(all(key.startswith("system:") for key in app.tree.get_children()))
+        self.assertTrue(app.tree.parent("game:" + games[0].id).startswith("system:"))
+        app.tree.selection_set(app.tree.parent("game:" + games[0].id))
+        app._on_select()  # selecting a group never attempts to load it as a scenario
+        self.assertEqual(app.selected, m.cases[0].key)
         self.assertIn("Fixed the door trigger", app.agent_text.get("1.0", "end"))
         app.tree.selection_set("hud-layout@16x9")
         root.update()

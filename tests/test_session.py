@@ -22,6 +22,19 @@ def result(cmd):
 
 
 class SessionTests(TempDirCase):
+    def test_skip_launcher_uses_declared_direct_command(self):
+        normal = fake_game("g", "--no-endpoint")
+        normal["launch_direct"] = fake_game("g")["launch"]
+        self.m = load_manifest(self.write_manifest([normal], [case("c1", "g")]))
+        self.work = os.path.join(self.dir, "work")
+        ctl = Controller(self.m, self.work)
+        ctl.open_launcher(self.m.cases[0], pause_on_open=False, skip_launcher=True)
+        self.until(ctl, phase("running"))
+        self.assertTrue(ctl.state["skip_launcher"])
+        self.assertEqual(ctl.state["input"], "live")
+        ctl.close_game()
+        self.until(ctl, phase("exited"), allow=("exited",))
+
     def controller(self, *flags, endpoint="review", kind="gameplay"):
         path = self.write_manifest([fake_game("g", *flags, endpoint=endpoint)],
                                    [case("c1", "g", kind=kind, prepare={"scene": "s1"})])
