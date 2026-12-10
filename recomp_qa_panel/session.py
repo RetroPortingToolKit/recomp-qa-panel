@@ -252,6 +252,13 @@ class _Worker(threading.Thread):
         try:
             st = self.client.request("status")
         except P.ProtocolError as e:
+            if self.pending_relaunch and P.pid_alive(self.runtime_pid):
+                # Quit has already been acknowledged. The socket may close
+                # before the process finishes its ordinary shutdown. Keep
+                # observing ownership; never turn that transition into a
+                # runtime error or kill an engine that is still closing.
+                self.set_state(phase="starting", detail="waiting for the game to exit before relaunching")
+                return
             if P.pid_alive(self.runtime_pid):
                 self.set_state(phase="error", detail=f"game not answering: {e}")
             else:
