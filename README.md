@@ -93,3 +93,7 @@ manifest fields and how to read results back.
 The [protocol reference](PROTOCOL.md) defines the application-side contract.
 Runtime listeners belong in developer/review builds only; shipping/player builds
 can still be reviewed manually. The reviewer decides each result.
+
+## License
+
+Licensed under the [MIT License](LICENSE).
