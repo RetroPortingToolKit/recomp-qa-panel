@@ -1,66 +1,101 @@
 # recomp QA panel
 
-A native review panel (Python 3.12, Tkinter, stdlib only) for recomp game builds. An agent
-writes a manifest of cases; the owner opens the game's launcher from the panel, presses Play
-there, uses Resume / Pause / Restart scenario / Capture, writes notes and records a verdict per
-case. Games are driven through one standard protocol ([PROTOCOL.md](PROTOCOL.md)); builds
-without it run in manual mode.
+A desktop review checklist that opens the right build, explains what to check,
+and keeps each result, note and screenshot together.
 
-## Run
+Use it when a developer or coding agent has several changes ready for someone
+to try. Instead of another list of commands and setup instructions, the reviewer
+gets one window with a scenario for each fix or feature.
 
+![A sample review library grouped by system, game and scenario](docs/images/review-overview.png)
+
+*An example review with fictional games and sample data.*
+
+## Why use it?
+
+- **Less setup between checks.** Open a scenario, follow its instructions and,
+  where supported, start from a prepared scene instead of finding it again.
+- **Clear handoff in both directions.** The developer supplies instructions and
+  notes. The reviewer writes back in a separate Notes to agent field.
+- **Individual answers.** Pass one fix, report a bug in another and defer a third.
+  A single overall verdict never hides unfinished checks.
+- **Useful evidence.** Screenshots, notes, build identity and review history stay
+  associated with the scenario. Closing the panel preserves drafts and results.
+- **One familiar window across projects.** Group reviews by system, game and
+  scenario. A single-system review starts directly at the game level.
+
+## A review in a few steps
+
+1. Select a scenario and read its instructions.
+2. Double-click it or choose Open launcher, then press Play in the application.
+3. Try the change. Use Pause, Resume game and Restart when the build supports them.
+4. Write any notes and choose a result.
+
+| Result | Meaning |
+|---|---|
+| Pass | This check meets its expected result. |
+| Bug found | Something needs to be fixed; include what happened. |
+| Deferred | This check still needs review. |
+| Note | Save an observation without changing the existing result. |
+
+**Pause on Start** begins a newly opened or restarted scenario paused.
+**Skip Launcher** is one global setting for new openings. The running session
+keeps its launch choice for Restart, even if you select another scenario or
+change the toggle. Both options default off. A launcher-only check or an
+application without a direct command uses its launcher and shows that fallback;
+the global toggle stays on.
+
+**Capture** saves a screenshot of the running application into that scenario's
+review history. Recording a result for the running scenario also requests a
+screenshot when supported.
+Force close asks before terminating the test application. Technical details
+and event history are available when needed.
+
+## Start small; add controls later
+
+The panel can launch an application and collect a human review without changing
+that application. An optional local protocol adds pause, resume, prepared scenes,
+screenshots and restart. Controls follow the build's advertised capabilities.
+
+Although it began with game recompilations, a project does not need a recompiler,
+recomp-ui or any particular engine to use it. Desktop applications can use the
+same manifest and review protocol.
+
+## Try the demo
+
+Run from this checkout with Python 3.12 or newer and Tkinter. No additional Python
+packages are needed. The demo uses a small stand-in application, not a game ROM.
+
+Windows, using a writable work folder on a drive other than C:
+
+```powershell
+py -3 -m recomp_qa_panel --manifest examples/quickstart.json --work-root D:\qa-work\demo
 ```
-py -3 -m recomp_qa_panel --manifest <manifest.json> --work-root <dir not on C:>
+
+Linux:
+
+```sh
+python3 -m recomp_qa_panel --manifest examples/quickstart.json --work-root /tmp/recomp-qa-demo
 ```
 
-Try it with the stand-in game: `py -3 -m recomp_qa_panel --manifest examples/manifest.json --work-root F:\qa-work`.
-Tests: `py -3 -m unittest discover -s tests -t .` (set `TEMP`/`TMP` off C: first).
+Open the sample launcher and press Play. The stand-in displays a frame counter
+so you can try the review controls. Demo results are stored in the checkout's
+ignored `qa-work/quickstart` folder; session files use the work folder above.
 
-The work root holds per-session logs, endpoint files and the session record
-(`sessions/<id>/`), isolated game profiles (`profiles/<game>/`) and captures (`captures/<id>/`).
-Closing the panel leaves the game running; reopening it re-attaches to that game or shows it as gone.
+The panel runs locally. It uses files for results and loopback TCP for optional
+runtime controls, with one application session open at a time. Closing the panel
+leaves the application running; reopen the same review to reconnect where supported.
 
-## Setting up a panel (agent)
+## Integrate your project
 
-1. Write a private manifest (see `examples/manifest.json`):
-   - `games[]`: `id`, `title`, `launch` (argv; placeholders `{python}`, `{manifest_dir}`,
-     `{profile_dir}`, `{session_dir}`, `{capture_dir}`, `{work_root}`; elements starting with `./`
-     or `../` resolve from the manifest directory), optional `cwd` (default: manifest directory),
-     `env`, `endpoint` (`review` | `none`), `build` (identity strings), `seed` (`once`: one profile
-     reused across sessions; `reset`: fresh profile per session), optional `seed_dir` copied into
-     a new profile.
-   - `cases[]`: `id`, `game`, `title`, `steps[]`, `expected`, `prerequisites[]`, optional `mode`
-     (same `id` may appear once per mode), `kind` (`gameplay` | `launcher_only` | `manual`),
-     `prepare` (object passed to the game's `prepare` unchanged).
-   - Optional `store` (results directory) and `agent_notes` (path) override the defaults below.
-2. Write notes for the owner in `agent-notes.json` beside the manifest:
-   `{"schema_version": 1, "notes": {"<case id>": "text", "<case id>@<mode>": "text"}}`.
-   The panel only reads this file and reloads it on window focus or Refresh. Update it any time.
+Start with [INTEGRATION.md](INTEGRATION.md) for a manual checklist, a controlled
+application, or an existing recomp engine. It includes a real engine example,
+manifest fields and how to read results back.
 
-## Reading results back (agent)
+The [protocol reference](PROTOCOL.md) defines the application-side contract.
+Runtime listeners belong in developer/review builds only; shipping/player builds
+can still be reviewed manually. The reviewer decides each result.
 
-Results land beside the manifest as `<manifest stem>.events.jsonl`: one JSON event per line,
-never edited. Fields: `id`, `ts` (UTC), `case_id`, `mode`, `type` (`verdict` | `note` |
-`evidence` | `session`), `verdict` (`Pass` | `Bug found` | `Deferred` | `Note`), `notes_to_agent`
-(the owner's text to you), `build`, `session` (snapshot: session id, phase, frame, scene, exit
-code) or null, `evidence` (open map, e.g. `capture`, `capture_error`, `exit_code`), `ref` (the
-event an evidence event belongs to). The latest `verdict` event per case/mode is the current
-result; a Note does not replace it. Skip lines that do not parse. If the log was rewritten
-while a panel was open, new events go to `<events>.recovered-*.jsonl` beside it; read those too.
-Unsent text lives in `<stem>.drafts.json`; never write either file.
-Unreadable drafts are preserved as `.corrupt-*.json` before recovery. A read-only
-window preserves its own edits in `.readonly-*.json`, leaving the active writer's
-drafts untouched. Keep those recovery files until their notes have been reviewed.
+## License
 
-Only one panel writes a results file at a time (OS lock on `<events>.lock`); a second one opens
-read-only and offers Take over once the first has closed.
-
-The right pane groups the selected check under its game. Verdict buttons sit
-below the game controls, followed by the owner's Notes to agent. Instructions
-and agent-authored notes share one read-only box, reloaded on focus or Refresh.
-Closing the panel saves drafts and leaves the game running. Console output uses
-an independent sink (4 MiB plus two rotated files per launch), which keeps draining
-after detach; recordings and capture/evidence files are not rotated by the panel.
-
-## Engines
-
-Implement [PROTOCOL.md](PROTOCOL.md) in dev builds only. `tools/fake_runtime.py` is the reference.
+Licensed under the [MIT License](LICENSE).

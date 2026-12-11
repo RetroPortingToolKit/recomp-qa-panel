@@ -27,6 +27,9 @@ class Game:
     build: dict
     seed: str
     seed_dir: str = None
+    system: str = ""
+    launch_direct: list = None
+    launch_direct_env: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -98,6 +101,11 @@ def load_manifest(path):
             errs.append(f"{where}: duplicate id")
         if not _str_list(g.get("launch")) or not g.get("launch"):
             errs.append(f"{where}: 'launch' must be a non-empty list of strings")
+        direct = g.get("launch_direct")
+        if direct is not None and (not _str_list(direct) or not direct):
+            errs.append(f"{where}: 'launch_direct' must be a non-empty list of strings")
+        if not isinstance(g.get("system", ""), str):
+            errs.append(f"{where}: 'system' must be a string")
         endpoint = g.get("endpoint", "review")
         if endpoint not in ENDPOINTS:
             errs.append(f"{where}: endpoint must be one of {ENDPOINTS}")
@@ -110,11 +118,15 @@ def load_manifest(path):
         env = g.get("env", {})
         if not isinstance(env, dict) or not all(isinstance(v, str) for v in env.values()):
             errs.append(f"{where}: 'env' must map names to strings")
+        direct_env = g.get("launch_direct_env", {})
+        if not isinstance(direct_env, dict) or not all(isinstance(v, str) for v in direct_env.values()):
+            errs.append(f"{where}: 'launch_direct_env' must map names to strings")
         seed_dir = _resolve(base, g["seed_dir"]) if g.get("seed_dir") else None
         if seed_dir and not os.path.isdir(seed_dir):
             errs.append(f"{where}: seed_dir {seed_dir} does not exist")
         games[gid] = Game(gid, g.get("title", gid), g.get("launch") or [],
-                          _resolve(base, g.get("cwd", ".")), env, endpoint, build, seed, seed_dir)
+                          _resolve(base, g.get("cwd", ".")), env, endpoint, build, seed, seed_dir,
+                          g.get("system", ""), direct, direct_env)
 
     cases, keys = [], set()
     for i, c in enumerate(data.get("cases") or []):
@@ -161,11 +173,13 @@ def expand(value, mapping):
     return value
 
 
-def launch_argv(game, manifest_dir, mapping):
+def launch_argv(game, manifest_dir, mapping, direct=False):
     """Expand placeholders; elements starting with ./ or ../ resolve from the manifest dir."""
     mapping = {"python": sys.executable, "manifest_dir": manifest_dir, **mapping}
     out = []
-    for el in game.launch:
+    if direct and not game.launch_direct:
+        raise ManifestError(f"{game.title} has no direct launch command")
+    for el in game.launch_direct if direct else game.launch:
         el = expand(el, mapping)
         if el.startswith(("./", "../", ".\\", "..\\")):
             el = os.path.normpath(os.path.join(manifest_dir, el))

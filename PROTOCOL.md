@@ -3,6 +3,12 @@
 What a game runtime (dev build) implements so `recomp_qa_panel` can drive a review session.
 Builds without it are reviewed in manual mode.
 
+In protocol v1, `cold_start` means an intentional fresh start and `failed`
+means that a requested restore or preparation failed. These are the v1
+definitions; the earlier description of `cold_start` as a restore fallback
+was a documentation error. The wire version remains 1. The shared listener
+passes the engine's scene outcome through unchanged.
+
 ## Rules for engines
 
 - **Dev builds only.** The listener is never compiled into player/release builds.
@@ -50,12 +56,19 @@ Refuse unsupported or out-of-phase commands with `ok: false`; never crash on the
 |---|---|---|
 | `hello` | — | `protocol` (1), `engine`, `build` (object of identity strings), `pid`, `session`, `capabilities` |
 | `status` | — | `phase`, `scene`, `input`, `frame`, `paused` |
-| `prepare` | `case`, `mode`, `args` (manifest `prepare` object, passed through) | accept immediately; progress is reported by `status` |
+| `prepare` | `case`, `mode`, `args` (manifest `prepare` object, passed through) | publish pending or complete the new request before accepting; progress is reported by `status` |
 | `pause` / `resume` | — | optional status fields. `resume` releases scripted input before returning. |
 | `capture` | `path` (PNG to write) | `path` |
 | `quit` | — | reply, then exit gracefully |
 
 `capabilities`:
+
+Before acknowledging an accepted `prepare`, replace the previous scene's status
+with `phase: preparing`, `scene: pending`, or finish that new request completely.
+A subsequent `status` must describe the new request, never the previous ready
+scene. This ordering also applies to in-place Restart and permits preparation
+that completes before the first status poll. A rejected prepare is reported as
+failed by the panel, disables automatic resume, and requests Pause when supported.
 
 Multi-screen engines may additionally declare `capture_views` (for example
 `["presented", "top", "bottom"]`). `capture` accepts an optional `view`, default
@@ -81,10 +94,12 @@ Linux uses pidfd. Other hosts without an equivalent handle refuse force close.
 `status` values:
 
 - `phase`: `launcher`, `starting`, `preparing`, `ready` (scene prepared, paused, waiting for Resume), `running`, `paused`, `exited`
-- `scene`: `none`, `pending`, `restored`, `cold_start` (state could not be restored; game booted cold), `failed`, `route_done` (scripted route finished)
+- `scene`: `none`, `pending`, `restored`, `cold_start` (intentional fresh start), `failed` (requested preparation failed), `route_done` (scripted route finished)
 - `input`: `scripted` or `live`
 - `frame`: integer frame counter; `paused`: bool
 
 ## Reference
 
 `tools/fake_runtime.py` implements every command and capability variant.
+Use `--prepare-fail` for a failed preparation that stays paused, `--cold-start`
+for an intentional fresh start, and `--prepare-reject` for an error reply.

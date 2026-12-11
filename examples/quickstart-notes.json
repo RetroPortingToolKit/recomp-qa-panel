@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "notes": {
+    "pause-resume": "This is a small stand-in application for trying the panel. It is not a real game or an acceptance check.",
+    "review-notes": "These read-only notes come from the author. Your separate Notes to agent field is editable and saved locally."
+  }
+}

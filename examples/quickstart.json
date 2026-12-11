@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "title": "Try the review panel",
+  "store": "../qa-work/quickstart",
+  "agent_notes": "quickstart-notes.json",
+  "games": [
+    {
+      "id": "sample",
+      "title": "Sample Application",
+      "system": "Demo",
+      "launch": ["{python}", "../tools/fake_runtime.py", "--title", "Sample Application"],
+      "endpoint": "review",
+      "build": {"version": "demo-1", "purpose": "developer"}
+    }
+  ],
+  "cases": [
+    {
+      "id": "pause-resume",
+      "game": "sample",
+      "title": "Pause and resume",
+      "steps": [
+        "Open launcher and press Play. The sample window shows a frame counter.",
+        "Choose Pause, then Resume game. Try Restart to prepare the example again.",
+        "Write an observation below and choose a result."
+      ],
+      "expected": "The counter stops while paused and continues after Resume game."
+    },
+    {
+      "id": "review-notes",
+      "game": "sample",
+      "title": "Save a review note",
+      "steps": [
+        "Write a short observation in Notes to agent.",
+        "Choose Note, then History to find your saved observation."
+      ],
+      "expected": "The note is saved without changing this scenario's verdict."
+    }
+  ]
+}
