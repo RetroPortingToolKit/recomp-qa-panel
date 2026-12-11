@@ -449,7 +449,7 @@ class _Worker(threading.Thread):
         try:
             self.client.request("prepare", case=self.case.id, mode=self.case.mode, args=self.case.prepare)
         except P.ProtocolError as error:
-            self.prepare_error = str(error)
+            self.prepare_error = str(error) or "Preparation failed."
             paused = None
             if self.caps.get("run_control"):
                 try:
@@ -460,6 +460,7 @@ class _Worker(threading.Thread):
             self.prepared = True
             self.set_state(phase="paused" if paused else "error", scene="failed",
                            paused=paused, detail=self.prepare_error)
+            self.persist()  # a rejected restart can leave the phase unchanged
             raise
         self.prepared = True
         self.auto_resume_pending = not self.pause_on_open and self.case.kind == "gameplay"

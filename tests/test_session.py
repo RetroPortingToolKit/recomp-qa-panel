@@ -1,3 +1,4 @@
+import json
 import os
 import signal
 import subprocess
@@ -46,13 +47,26 @@ class SessionTests(TempDirCase):
     def test_prepare_rejection_keeps_worker_available_for_manual_control(self):
         ctl = self.controller("--prepare-reject")
         ctl.open_launcher(self.m.cases[0], pause_on_open=False)
-        events = self.until(ctl, lambda s, ev: s.get("scene") == "failed" and s["phase"] == "paused")
+        events = self.until(ctl, lambda s, ev: s.get("scene") == "failed" and s["phase"] == "paused"
+                            and result("prepare")(s, ev))
         self.assertTrue(ctl._worker.is_alive())
         self.assertFalse(ctl._worker.auto_resume_pending)
         self.assertTrue(any(k == "result" and p["cmd"] == "prepare" and not p["ok"] for k, p in events))
         ctl.resume()
         self.until(ctl, phase("running"))
         self.assertEqual(ctl.state["scene"], "failed")  # keep the warning after an explicit override
+        ctl.pause()
+        self.until(ctl, phase("paused"))
+        ctl.restart(pause_on_open=False)
+        events = self.until(ctl, lambda s, ev: s.get("scene") == "failed" and result("restart")(s, ev))
+        self.assertTrue(any(k == "result" and p["cmd"] == "restart" and not p["ok"] for k, p in events))
+        with open(os.path.join(self.work, "sessions", ctl.state["session_id"], "session.json")) as stream:
+            self.assertIn("simulated", json.load(stream)["prepare_error"])
+        ctl.detach()
+        ctl = Controller(self.m, self.work)
+        self.assertEqual(ctl.reattach(), "c1")
+        self.until(ctl, lambda s, ev: s.get("verified") and s.get("scene") == "failed")
+        self.assertTrue(ctl._worker.is_alive())
         ctl.close_game()
         self.until(ctl, phase("exited"), allow=("exited",))
 
