@@ -38,10 +38,12 @@ gets one window with a scenario for each fix or feature.
 | Deferred | This check still needs review. |
 | Note | Save an observation without changing the existing result. |
 
-**Pause on Start** begins a newly opened scenario paused. **Skip Launcher** goes
-straight to the application when its integration supports that. Both default
-off. These options apply to new openings and restarts; they leave an already
-open session alone.
+**Pause on Start** begins a newly opened or restarted scenario paused.
+**Skip Launcher** is one global setting for new openings. The running session
+keeps its launch choice for Restart, even if you select another scenario or
+change the toggle. Both options default off. A launcher-only check or an
+application without a direct command uses its launcher and shows that fallback;
+the global toggle stays on.
 
 **Capture** saves a screenshot of the running application into that scenario's
 review history. Recording a result for the running scenario also requests a

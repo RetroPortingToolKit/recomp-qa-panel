@@ -27,6 +27,17 @@ class SessionBusy(RuntimeError):
     pass
 
 
+def launch_choice(case, game, requested):
+    """Resolve a global request without changing it when a launcher is required."""
+    if not requested:
+        return False, ""
+    if case.kind == "launcher_only":
+        return False, "Skip Launcher is on; this scenario requires its launcher."
+    if not game.launch_direct:
+        return False, "Skip Launcher is on; this game requires its launcher."
+    return True, ""
+
+
 def new_session_id():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex[:6]
 
@@ -50,10 +61,11 @@ class Controller:
         if self.busy():
             raise SessionBusy(f"a test game is still open for {self.state['case_key']}")
         game = self.m.games[case.game]
-        if skip_launcher and (not game.launch_direct or case.kind == "launcher_only"):
-            raise SessionBusy("This scenario requires its launcher.")
         manual = case.kind == "manual" or game.endpoint == "none"
         self._start(new_session_id(), case, game, manual)
+        direct, fallback = launch_choice(case, game, bool(skip_launcher))
+        self.state.update(skip_launcher_requested=bool(skip_launcher), skip_launcher=direct,
+                          launcher_fallback=fallback)
         self._send("launch", relaunch=False, pause_on_open=bool(pause_on_open), skip_launcher=bool(skip_launcher))
 
     def _start(self, sid, case, game, manual, record=None):
@@ -63,7 +75,10 @@ class Controller:
                       "generation": self.generation, "phase": "starting", "detail": "",
                       "manual": manual, "caps": None, "verified": False, "owned": False,
                       "frame": None, "scene": None, "input": None, "paused": None,
-                      "runtime_pid": None, "launcher_pid": None, "exit_code": None}
+                      "runtime_pid": None, "launcher_pid": None, "exit_code": None,
+                      "skip_launcher": record.get("skip_launcher", False) if record else False,
+                      "skip_launcher_requested": record.get("skip_launcher_requested", record.get("skip_launcher", False)) if record else False,
+                      "launcher_fallback": record.get("launcher_fallback", "") if record else ""}
         sdir = os.path.join(self.work_root, "sessions", sid)
         self._worker = _Worker(self, sid, case, game, sdir, manual, self.generation, record)
         self._worker.start()
@@ -117,10 +132,10 @@ class Controller:
     def force_close(self):
         self._send("force_close")
 
-    def restart(self, pause_on_open=None, skip_launcher=None):
+    def restart(self, pause_on_open=None):
         self.generation += 1           # replies from before the restart are now stale
         self.state["generation"] = self.generation
-        self._send("restart", pause_on_open=pause_on_open, skip_launcher=skip_launcher)
+        self._send("restart", pause_on_open=pause_on_open)
 
     def can(self, action):
         s = self.state
@@ -169,6 +184,9 @@ class _Worker(threading.Thread):
         self.quitting = False
         self.pause_on_open = record.get("pause_on_open", True) if record else True
         self.skip_launcher = record.get("skip_launcher", False) if record else False
+        self.skip_launcher_requested = record.get("skip_launcher_requested", self.skip_launcher) if record else False
+        self.launcher_fallback = record.get("launcher_fallback", "") if record else ""
+        self.prepare_error = record.get("prepare_error") if record else None
         self.auto_resume_pending = False    # reattachment never changes a live game's controls
         self.st, self.last = {}, None
 
@@ -196,7 +214,9 @@ class _Worker(threading.Thread):
             "runtime_pid": self.runtime_pid, "endpoint_file": self.endpoint_file,
             "runtime_identity": self.runtime_identity, "launcher_identity": self.launcher_identity,
             "phase": self.st.get("phase"), "connected_once": self.connected_once,
-            "pause_on_open": self.pause_on_open, "skip_launcher": self.skip_launcher, "updated": utc_now()})
+            "pause_on_open": self.pause_on_open, "skip_launcher": self.skip_launcher,
+            "skip_launcher_requested": self.skip_launcher_requested, "launcher_fallback": self.launcher_fallback,
+            "prepare_error": self.prepare_error, "updated": utc_now()})
 
     def run(self):
         while not self.stop.is_set():
@@ -274,7 +294,8 @@ class _Worker(threading.Thread):
                 self.mark_exited()
             return
         self.set_state(phase=RUNTIME_PHASES.get(st.get("phase"), "error"), frame=st.get("frame"),
-                       scene=st.get("scene"), input=st.get("input"), paused=st.get("paused"), detail="")
+                       scene="failed" if self.prepare_error else st.get("scene"),
+                       input=st.get("input"), paused=st.get("paused"), detail=self.prepare_error or "")
         if self.auto_resume_pending and st.get("phase") in ("ready", "paused"):
             if st.get("scene") == "failed":
                 self.auto_resume_pending = False
@@ -322,7 +343,10 @@ class _Worker(threading.Thread):
                        engine=hello.get("engine"), build_reported=hello.get("build"), detail="")
         self.post("attached", {"runtime_pid": pid, "caps": self.caps, "reattached": self.reattached})
         if not self.prepared and self.case.kind == "gameplay" and self.caps["prepare"] == "in_process":
-            self.cmd_prepare()
+            try:
+                self.cmd_prepare()
+            except P.ProtocolError as error:
+                self.result("prepare", ok=False, error=str(error))
         self.prepared = True
 
     def mark_exited(self):
@@ -353,7 +377,10 @@ class _Worker(threading.Thread):
         if pause_on_open is not None:
             self.pause_on_open = bool(pause_on_open)
         if skip_launcher is not None:
-            self.skip_launcher = bool(skip_launcher)
+            self.skip_launcher_requested = bool(skip_launcher)
+        self.skip_launcher, self.launcher_fallback = launch_choice(
+            self.case, self.game, self.skip_launcher_requested)
+        self.prepare_error = None
         self.auto_resume_pending = (not self.pause_on_open and not self.manual
                                     and self.case.kind == "gameplay")
         root = self.ctl.work_root
@@ -370,6 +397,8 @@ class _Worker(threading.Thread):
         for k in (P.ENV_ENDPOINT_FILE, P.ENV_RELAUNCH):
             env.pop(k, None)
         env.update({k: expand(v, mapping) for k, v in self.game.env.items()})
+        if self.skip_launcher:
+            env.update({k: expand(v, mapping) for k, v in self.game.launch_direct_env.items()})
         env.update({"TEMP": tmp, "TMP": tmp, P.ENV_SESSION: self.sid, P.ENV_PROFILE_DIR: profile,
                     P.ENV_CAPTURE_DIR: captures,
                     P.ENV_CASE: json.dumps({"case": self.case.id, "mode": self.case.mode,
@@ -405,7 +434,8 @@ class _Worker(threading.Thread):
         self.connected_once = self.exit_posted = self.prepared = self.quitting = False
         self.reattached = False      # this generation is a fresh launch, even after panel reattachment
         self.set_state(phase="manual" if self.manual else "starting" if self.skip_launcher else "launcher open",
-                       skip_launcher=self.skip_launcher, launcher_pid=self.proc.pid,
+                       skip_launcher=self.skip_launcher, skip_launcher_requested=self.skip_launcher_requested,
+                       launcher_fallback=self.launcher_fallback, launcher_pid=self.proc.pid,
                        runtime_pid=None, caps=None, verified=False, owned=True, exit_code=None, frame=None,
                        scene=None, input=None, paused=None, detail="")
         self.persist()
@@ -414,7 +444,23 @@ class _Worker(threading.Thread):
 
     def cmd_prepare(self):
         self.need()
-        self.client.request("prepare", case=self.case.id, mode=self.case.mode, args=self.case.prepare)
+        self.auto_resume_pending = False
+        self.prepare_error = None
+        try:
+            self.client.request("prepare", case=self.case.id, mode=self.case.mode, args=self.case.prepare)
+        except P.ProtocolError as error:
+            self.prepare_error = str(error)
+            paused = None
+            if self.caps.get("run_control"):
+                try:
+                    self.client.request("pause")
+                    paused = True
+                except P.ProtocolError:
+                    pass
+            self.prepared = True
+            self.set_state(phase="paused" if paused else "error", scene="failed",
+                           paused=paused, detail=self.prepare_error)
+            raise
         self.prepared = True
         self.auto_resume_pending = not self.pause_on_open and self.case.kind == "gameplay"
         self.set_state(phase="preparing")
@@ -445,15 +491,13 @@ class _Worker(threading.Thread):
         self.quitting = True
         self.result("quit", ok=True)
 
-    def cmd_restart(self, pause_on_open=None, skip_launcher=None):
+    def cmd_restart(self, pause_on_open=None):
         self.need()
         self.auto_resume_pending = False
         if pause_on_open is not None:
             self.pause_on_open = bool(pause_on_open)
-        if skip_launcher is not None:
-            if skip_launcher and not self.game.launch_direct:
-                raise P.ProtocolError("This game requires its launcher.")
-            self.skip_launcher = bool(skip_launcher)
+        self.skip_launcher, self.launcher_fallback = launch_choice(
+            self.case, self.game, self.skip_launcher_requested)
         how = self.caps["restart"]
         if how == "reprepare":
             self.cmd_prepare()

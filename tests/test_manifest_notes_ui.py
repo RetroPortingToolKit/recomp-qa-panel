@@ -1,6 +1,9 @@
 import json
 import os
 import unittest
+import threading
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 from recomp_qa_panel.manifest import ManifestError, check_work_root, launch_argv, load_manifest
 from recomp_qa_panel.notes import AgentNotes
@@ -12,9 +15,11 @@ EXAMPLE = os.path.join(ROOT, "examples", "manifest.json")
 class ManifestTests(TempDirCase):
     def test_direct_launch_is_explicit_and_retains_profile_expansion(self):
         game = fake_game("g")
-        game.update(system="Game Boy", launch_direct=["{python}", "./run.py", "--profile", "{profile_dir}"])
+        game.update(system="Game Boy", launch_direct=["{python}", "./run.py", "--profile", "{profile_dir}"],
+                    launch_direct_env={"START": "wait-ready;play"})
         m = load_manifest(self.write_manifest([game], [case("c", "g")]))
         self.assertEqual(m.games["g"].system, "Game Boy")
+        self.assertEqual(m.games["g"].launch_direct_env, {"START": "wait-ready;play"})
         argv = launch_argv(m.games["g"], m.dir, {"profile_dir": "review-profile"}, direct=True)
         self.assertEqual(argv[-2:], ["--profile", "review-profile"])
         self.assertEqual(argv[1], os.path.join(m.dir, "run.py"))
@@ -97,12 +102,9 @@ class UiSmokeTest(TempDirCase):
         self.assertTrue(app.pause_on_open.get())
         app.pause_toggle.invoke()
         self.assertFalse(app.pause_on_open.get())
-        app.skip_checkbox.invoke()  # unsupported direct start stays disabled
-        self.assertFalse(app.skip_launcher.get())
-        m.games[m.cases[0].game].launch_direct = ["unused-in-ui-check"]
-        app._refresh_session(force=True)
         app.skip_checkbox.invoke()
-        self.assertTrue(app._skip_selected_launcher())
+        self.assertTrue(app.skip_launcher.get())  # the setting is global, even without a direct command
+        self.assertTrue(app.skip_checkbox.instate(["!disabled"]))
         app.skip_checkbox.invoke()
         self.assertFalse(app.skip_launcher.get())
         self.assertFalse(app.session_details.winfo_manager())
@@ -131,3 +133,75 @@ class UiSmokeTest(TempDirCase):
         self.assertEqual(app.tree.set("hud-layout@16x9", "verdict"), "Pass")
         self.assertFalse(app.btn["pause"].instate(["!disabled"]))
         app.on_close()
+
+
+class UiControlTests(TempDirCase):
+    def app(self):
+        import tkinter as tk
+        from recomp_qa_panel.session import Controller
+        from recomp_qa_panel.store import Store
+        from recomp_qa_panel.ui import App
+        root = tk.Tk()
+        root.withdraw()
+        direct = fake_game("direct")
+        direct["launch_direct"] = direct["launch"]
+        m = load_manifest(self.write_manifest([direct, fake_game("launcher")],
+                                             [case("running", "direct"), case("other", "launcher", kind="launcher_only")]))
+        store = Store(m.events_file, m.drafts_file).open()
+        ctl = Controller(m, os.path.join(self.dir, "work"))
+        app = App(root, m, ctl.work_root, store, AgentNotes(m.agent_notes_file), ctl)
+        root.update()
+        self.addCleanup(app.on_close)
+        ctl._worker = SimpleNamespace(stop=threading.Event())
+        ctl.state = {"case_key": "running", "phase": "starting", "manual": False, "caps": None,
+                     "verified": False, "owned": False, "detail": "", "skip_launcher": True,
+                     "skip_launcher_requested": True}
+        return app, ctl
+
+    def test_buttons_refresh_when_status_text_does_not_change(self):
+        app, ctl = self.app()
+        app._refresh_session()
+        before = app.sess_var.get()
+        self.assertFalse(app.btn["force"].instate(["!disabled"]))
+        ctl.state["owned"] = True  # launched, still no endpoint; message remains Starting game...
+        app._refresh_session()
+        self.assertEqual(app.sess_var.get(), before)
+        self.assertTrue(app.btn["force"].instate(["!disabled"]))
+        ctl.state.update(phase="paused", verified=True, scene="failed", paused=True,
+                         caps={"run_control": True, "capture": False, "restart": "reprepare"})
+        app._refresh_session()
+        before = app.sess_var.get()
+        self.assertTrue(app.btn["resume"].instate(["!disabled"]))
+        ctl.state.update(phase="running", paused=False)
+        app._refresh_session()
+        self.assertEqual(app.sess_var.get(), before)
+        self.assertFalse(app.btn["resume"].instate(["!disabled"]))
+        self.assertTrue(app.btn["pause"].instate(["!disabled"]))
+        app._show("other")
+        before = app.sess_var.get()
+        ctl.state.update(phase="paused", paused=True)
+        app._refresh_session()
+        self.assertEqual(app.sess_var.get(), before)
+        self.assertTrue(app.btn["resume"].instate(["!disabled"]))
+        self.assertFalse(app.btn["pause"].instate(["!disabled"]))
+
+    def test_skip_toggle_is_global_and_restart_uses_running_snapshot(self):
+        app, ctl = self.app()
+        ctl.state = None
+        app.skip_checkbox.invoke()
+        app._show("other")
+        self.assertTrue(app.skip_launcher.get())
+        self.assertTrue(app.skip_checkbox.instate(["!disabled"]))
+        ctl.open_launcher = Mock()
+        app.open_launcher()
+        self.assertTrue(ctl.open_launcher.call_args.kwargs["skip_launcher"])
+        ctl.state = {"case_key": "running", "phase": "paused", "manual": False, "verified": True,
+                     "owned": True, "scene": "restored", "detail": "", "skip_launcher": True,
+                     "skip_launcher_requested": True,
+                     "caps": {"run_control": True, "capture": False, "restart": "relaunch_owner_play"}}
+        app.skip_checkbox.invoke()  # changed global preference affects later opens, not this session
+        self.assertFalse(app.skip_launcher.get())
+        ctl.restart = Mock()
+        app.restart()
+        ctl.restart.assert_called_once_with(pause_on_open=False)
+        self.assertTrue(ctl.state["skip_launcher_requested"])

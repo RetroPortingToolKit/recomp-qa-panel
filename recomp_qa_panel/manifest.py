@@ -29,6 +29,7 @@ class Game:
     seed_dir: str = None
     system: str = ""
     launch_direct: list = None
+    launch_direct_env: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -117,12 +118,15 @@ def load_manifest(path):
         env = g.get("env", {})
         if not isinstance(env, dict) or not all(isinstance(v, str) for v in env.values()):
             errs.append(f"{where}: 'env' must map names to strings")
+        direct_env = g.get("launch_direct_env", {})
+        if not isinstance(direct_env, dict) or not all(isinstance(v, str) for v in direct_env.values()):
+            errs.append(f"{where}: 'launch_direct_env' must map names to strings")
         seed_dir = _resolve(base, g["seed_dir"]) if g.get("seed_dir") else None
         if seed_dir and not os.path.isdir(seed_dir):
             errs.append(f"{where}: seed_dir {seed_dir} does not exist")
         games[gid] = Game(gid, g.get("title", gid), g.get("launch") or [],
                           _resolve(base, g.get("cwd", ".")), env, endpoint, build, seed, seed_dir,
-                          g.get("system", ""), direct)
+                          g.get("system", ""), direct, direct_env)
 
     cases, keys = [], set()
     for i, c in enumerate(data.get("cases") or []):

@@ -80,8 +80,8 @@ class Game:
         def done():
             time.sleep(self.a.prepare_seconds)
             with self.lock:
-                self.phase = "ready"
-                self.scene = "cold_start" if self.a.prepare_fail else "restored"
+                self.phase = "paused" if self.a.prepare_fail else "ready"
+                self.scene = "failed" if self.a.prepare_fail else "cold_start" if self.a.cold_start else "restored"
         threading.Thread(target=done, daemon=True).start()
 
     def _ticker(self):
@@ -108,6 +108,8 @@ class Game:
         if cmd == "prepare":
             if self.a.prepare != "in_process":
                 raise ValueError("prepare is not available in-process")
+            if self.a.prepare_reject:
+                raise ValueError("preparation refused (simulated)")
             self._prepare()
             return {"accepted": True}
         if cmd in ("pause", "resume"):
@@ -141,7 +143,10 @@ def main(argv=None):
     ap.add_argument("--prepare", choices=("in_process", "at_launch", "none"), default="in_process")
     ap.add_argument("--restart", choices=("reprepare", "relaunch", "relaunch_owner_play"), default="reprepare")
     ap.add_argument("--prepare-seconds", type=float, default=0.3)
-    ap.add_argument("--prepare-fail", action="store_true", help="prepare ends in cold_start")
+    outcome = ap.add_mutually_exclusive_group()
+    outcome.add_argument("--prepare-fail", action="store_true", help="prepare fails and stays paused with scene=failed")
+    outcome.add_argument("--cold-start", action="store_true", help="prepare an intentional fresh start with scene=cold_start")
+    ap.add_argument("--prepare-reject", action="store_true", help="refuse the prepare request with an error reply")
     ap.add_argument("--capture-fail", action="store_true")
     ap.add_argument("--capture-seconds", type=float, default=0.0)
     ap.add_argument("--crash-after-frames", type=int, default=0)

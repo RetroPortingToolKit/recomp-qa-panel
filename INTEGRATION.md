@@ -200,8 +200,10 @@ expand manifest placeholders inside it. Validate and resolve its contents in you
 integration. A state file, scripted route, application fixture or direct setup
 hook can all serve the same purpose.
 
-Accept preparation promptly, then report `preparing` until the intended scene
-is ready and actually presented. Report `ready` while paused, with an accurate
+Before acknowledging preparation, publish `preparing`/`pending` or complete
+that new request. Never return the previous ready scene after acceptance.
+Then report `preparing` until the intended scene is ready and actually
+presented. Report `ready` while paused, with an accurate
 scene outcome. With Pause on Start off, the panel resumes a successful prepared
 scenario automatically. A failed preparation stays paused. Release all scripted
 buttons, touch and pointer overrides before reporting live input on Resume.
@@ -227,6 +229,7 @@ must not repeat preparation or unexpectedly resume the application.
 | `games[].system` | Optional friendly grouping label. A single system has no extra tree level. |
 | `games[].launch` | Normal launch argument array. |
 | `games[].launch_direct` | Optional argument array for Skip Launcher, using the same profile. |
+| `games[].launch_direct_env` | Optional environment entries used only with that direct command; same placeholders as `env`. |
 | `games[].cwd` | Working directory, relative to the manifest directory; default `.`. |
 | `games[].env` | Additional string-valued environment entries. |
 | `games[].endpoint` | `review` (default) or `none` for manual review. |
@@ -254,8 +257,27 @@ review cases at a user's everyday data.
 
 Keep case IDs stable when revising instructions so existing results remain
 associated with the same checks. Give materially different checks new IDs.
-Skip Launcher needs an explicit direct-start command; it does not guess flags
-or become available for launcher-only cases.
+Skip Launcher is a panel-wide preference, snapshotted when a session opens and
+retained by its restarts. Selection and subsequent toggle changes do not alter
+the running session's launch choice. If there is no direct command, or the case
+is launcher-only, the panel states that it is using the normal launcher and
+keeps the global preference on.
+
+For recomp-ui launchers providing scripted Play, declare the same executable
+for both commands and automate its normal, validated Play handler:
+
+```json
+{
+  "launch": ["./my-launcher.exe"],
+  "launch_direct": ["./my-launcher.exe"],
+  "launch_direct_env": {"LNG_SCRIPT": "wait-ready;play"}
+}
+```
+
+This preserves the launcher's image/BIOS checks and saved settings. It needs no
+engine-specific bypass flag. `launch_direct_env` is a generic environment map;
+the panel does not interpret this script or know a launcher's command dialect.
+Other launchers can expose their own validated startup path in the same way.
 
 ## Instructions, feedback and evidence
 

@@ -1,12 +1,15 @@
 import os
 import signal
+import subprocess
 import time
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from recomp_qa_panel import protocol as P
 from recomp_qa_panel.manifest import load_manifest
 from recomp_qa_panel.session import Controller, SessionBusy
 from recomp_qa_panel.store import Store
-from tests.util import TempDirCase, case, fake_game, OBSERVATIONS
+from tests.util import TempDirCase, case, fake_game, OBSERVATIONS, FAKE
 
 
 def phase(*names):
@@ -22,6 +25,96 @@ def result(cmd):
 
 
 class SessionTests(TempDirCase):
+    def test_failed_preparation_never_auto_resumes(self):
+        ctl = self.controller("--prepare-fail", "--prepare-seconds", "0.05")
+        ctl.open_launcher(self.m.cases[0], pause_on_open=False)
+        events = self.until(ctl, lambda s, ev: s.get("scene") == "failed")
+        self.assertEqual((ctl.state["phase"], ctl.state["paused"]), ("paused", True))
+        self.assertFalse(ctl._worker.auto_resume_pending)
+        self.assertFalse(result("resume")(ctl.state, events))
+        ctl.close_game()
+        self.until(ctl, phase("exited"), allow=("exited",))
+
+    def test_intentional_cold_start_auto_resumes(self):
+        ctl = self.controller("--cold-start", "--prepare-seconds", "0.05")
+        ctl.open_launcher(self.m.cases[0], pause_on_open=False)
+        self.until(ctl, phase("running"))
+        self.assertEqual((ctl.state["scene"], ctl.state["input"]), ("cold_start", "live"))
+        ctl.close_game()
+        self.until(ctl, phase("exited"), allow=("exited",))
+
+    def test_prepare_rejection_keeps_worker_available_for_manual_control(self):
+        ctl = self.controller("--prepare-reject")
+        ctl.open_launcher(self.m.cases[0], pause_on_open=False)
+        events = self.until(ctl, lambda s, ev: s.get("scene") == "failed" and s["phase"] == "paused")
+        self.assertTrue(ctl._worker.is_alive())
+        self.assertFalse(ctl._worker.auto_resume_pending)
+        self.assertTrue(any(k == "result" and p["cmd"] == "prepare" and not p["ok"] for k, p in events))
+        ctl.resume()
+        self.until(ctl, phase("running"))
+        self.assertEqual(ctl.state["scene"], "failed")  # keep the warning after an explicit override
+        ctl.close_game()
+        self.until(ctl, phase("exited"), allow=("exited",))
+
+    def test_prepare_acknowledgement_replaces_previous_ready_scene(self):
+        from tools.fake_runtime import Game
+        args = SimpleNamespace(prepare="in_process", no_run_control=False, no_capture=False,
+                               restart="reprepare", prepare_reject=False)
+        game = Game(args)
+        for previous in ("ready", "paused"):
+            with self.subTest(previous=previous), patch("tools.fake_runtime.threading.Thread"):
+                game.phase, game.scene, game.paused = previous, "restored", True
+                self.assertTrue(game.handle("prepare", {})["accepted"])
+                self.assertEqual((game.status()["phase"], game.status()["scene"]), ("preparing", "pending"))
+
+    def test_global_skip_request_falls_back_and_survives_restart(self):
+        actual_popen = subprocess.Popen
+        launches = []
+
+        def observe(argv, **kwargs):
+            if FAKE in argv:
+                launches.append((list(argv), dict(kwargs["env"])))
+            return actual_popen(argv, **kwargs)
+
+        with patch("recomp_qa_panel.session.subprocess.Popen", side_effect=observe):
+            for index, (kind, available) in enumerate((("gameplay", True), ("gameplay", False),
+                                                      ("launcher_only", True))):
+                with self.subTest(kind=kind, direct=available):
+                    game = fake_game("g", "--title", "Normal Path", "--restart", "relaunch")
+                    game["env"] = {"RQP_TEST_START": "normal"}
+                    game["launch_direct_env"] = {"RQP_TEST_START": "direct", "RQP_TEST_PROFILE": "{profile_dir}"}
+                    if available:
+                        game["launch_direct"] = fake_game("g", "--title", "Direct Path", "--restart", "relaunch")["launch"]
+                    self.m = load_manifest(self.write_manifest([game], [case("c1", "g", kind=kind)]))
+                    self.work = os.path.join(self.dir, "work-" + str(index))
+                    ctl = Controller(self.m, self.work)
+                    ctl.open_launcher(self.m.cases[0], pause_on_open=False, skip_launcher=True)
+                    self.until(ctl, phase("running"))
+                    direct = available and kind != "launcher_only"
+                    self.assertEqual(ctl.state["skip_launcher"], direct)
+                    self.assertTrue(ctl.state["skip_launcher_requested"])
+                    self.assertEqual(bool(ctl.state["launcher_fallback"]), not direct)
+                    ctl.detach()
+                    ctl = Controller(self.m, self.work)
+                    self.assertEqual(ctl.reattach(), "c1")
+                    self.until(ctl, lambda s, ev: s.get("verified") and s["phase"] == "running")
+                    self.assertTrue(ctl.state["skip_launcher_requested"])
+                    self.assertEqual(ctl.state["skip_launcher"], direct)
+                    pid, generation = ctl.state["runtime_pid"], ctl.generation
+                    ctl.restart(pause_on_open=False)
+                    self.until(ctl, lambda s, ev: s["phase"] == "running" and s["runtime_pid"] not in (None, pid),
+                               allow=("exited",))
+                    self.assertEqual(ctl.generation, generation + 1)
+                    self.assertTrue(ctl.state["skip_launcher_requested"])
+                    self.assertEqual(ctl.state["skip_launcher"], direct)
+                    for argv, env in launches[-2:]:
+                        self.assertIn("Direct Path" if direct else "Normal Path", argv)
+                        self.assertEqual(env["RQP_TEST_START"], "direct" if direct else "normal")
+                        self.assertEqual(env.get("RQP_TEST_PROFILE"),
+                                         os.path.join(self.work, "profiles", "g", "shared") if direct else None)
+                    ctl.close_game()
+                    self.until(ctl, phase("exited"), allow=("exited",))
+
     def test_skip_launcher_uses_declared_direct_command(self):
         normal = fake_game("g", "--no-endpoint")
         normal["launch_direct"] = fake_game("g")["launch"]

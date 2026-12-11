@@ -3,7 +3,7 @@ import os
 import tkinter as tk
 from tkinter import font, messagebox, ttk
 
-from .session import SessionBusy
+from .session import SessionBusy, launch_choice
 from .store import StoreReadOnly, utc_now
 from .widgets import PillButton, ToggleButton
 
@@ -23,6 +23,7 @@ class App:
         self.selected = self._pending_case = self._draft_job = None
         self._loading = False
         self._last_session_text = None
+        self._last_controls = None
         root.title(f"QA panel - {manifest.title}")
         root.geometry("1240x880")
         root.minsize(1060, 720)
@@ -245,11 +246,6 @@ class App:
         else:
             self.history_frame.pack(before=self.session_tools, fill="both", expand=True, pady=(8, 0))
 
-    def _skip_selected_launcher(self):
-        case = self.m.case(self.selected)
-        return bool(case and case.kind != "launcher_only" and
-                    self.m.games[case.game].launch_direct and self.skip_launcher.get())
-
     # -- selection / detail ------------------------------------------------
     def _on_select(self, _event=None):
         sel = self.tree.selection()
@@ -471,18 +467,19 @@ class App:
             return
         try:
             self.ctl.open_launcher(case, pause_on_open=self.pause_on_open.get(),
-                                   skip_launcher=self._skip_selected_launcher())
+                                   skip_launcher=self.skip_launcher.get())
         except SessionBusy as e:
             self.status(str(e))
             return
         self._mark_loaded()
-        self.status("Opening game..." if self._skip_selected_launcher() else "Opening launcher...")
+        direct, fallback = launch_choice(case, self.m.games[case.game], self.skip_launcher.get())
+        self.status(fallback or ("Opening game..." if direct else "Opening launcher..."))
 
     def restart(self):
         caps = self.ctl.state.get("caps") or {}
-        if caps.get("restart") == "relaunch_owner_play" and not self._skip_selected_launcher():
+        if caps.get("restart") == "relaunch_owner_play" and not self.ctl.state.get("skip_launcher"):
             self.status("The game will close and relaunch; press Play in the launcher again.")
-        self.ctl.restart(pause_on_open=self.pause_on_open.get(), skip_launcher=self._skip_selected_launcher())
+        self.ctl.restart(pause_on_open=self.pause_on_open.get())
 
     def force_close(self):
         if messagebox.askyesno("Force close", "Force the test game to close? Unsaved progress will be lost.",
@@ -532,6 +529,8 @@ class App:
     def _hint(self, s):
         if s["phase"] == "exited":
             return "Game closed."
+        if s.get("launcher_fallback") and s["phase"] in ("starting", "launcher open", "manual"):
+            return s["launcher_fallback"]
         if s["manual"]:
             return "Use the game window's own controls."
         if s.get("scene") == "failed":
@@ -563,24 +562,28 @@ class App:
             details = "\n".join(bits) + ("\n" + s["detail"] if s.get("detail") else "")
             details += "\nResults: " + self.store.events_path
         self.details_var.set(details)
-        if text == self._last_session_text and not force:
-            return
-        self._last_session_text = text
-        self.sess_var.set(text)
+        if text != self._last_session_text or force:
+            self._last_session_text = text
+            self.sess_var.set(text)
         selected_case = self.m.case(self.selected)
-        direct_available = bool(selected_case and selected_case.kind != "launcher_only" and
-                                self.m.games[selected_case.game].launch_direct)
-        self.skip_checkbox.state(["!disabled"] if direct_available else ["disabled"])
-        self.btn["open"].configure(text="Open game" if self._skip_selected_launcher() else "Open launcher")
-        self.btn["open"].state(["!disabled"] if self.selected else ["disabled"])
+        direct = bool(selected_case and launch_choice(selected_case, self.m.games[selected_case.game],
+                                                      self.skip_launcher.get())[0])
+        controls = {"open": bool(self.selected)}
         for key in ("resume", "pause", "restart", "capture", "force"):
             enabled = self.ctl.can(key)
             if key == "resume":
                 enabled = enabled and s["phase"] in ("ready", "paused", "error")
             elif key == "pause":
                 enabled = enabled and s["phase"] in ("running", "error")
-            self.btn[key].state(["!disabled"] if enabled else ["disabled"])
-        self._mark_loaded()
+            controls[key] = bool(enabled)
+        label = "Open game" if direct else "Open launcher"
+        signature = (label, tuple(controls.items()), s.get("case_key") if s else None)
+        if force or signature != self._last_controls:
+            self._last_controls = signature
+            self.btn["open"].configure(text=label)
+            for key, enabled in controls.items():
+                self.btn[key].state(["!disabled"] if enabled else ["disabled"])
+            self._mark_loaded()
 
     def status(self, msg):
         self.status_var.set(msg or "")
