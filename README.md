@@ -47,6 +47,11 @@ change the toggle. Both options default off. A launcher-only check or an
 application without a direct command uses its launcher and shows that fallback;
 the global toggle stays on.
 
+Opening another scenario closes the current game normally and starts the new
+one automatically. If the first game is still connecting, the latest request
+waits for it. For a manual application or a launcher waiting for Play, close
+its window to continue. Selecting a row alone keeps the current game running.
+
 **Capture** saves a screenshot of the running application into that scenario's
 review history. Recording a result for the running scenario also requests a
 screenshot when supported.
