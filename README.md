@@ -52,6 +52,11 @@ one automatically. If the first game is still connecting, the latest request
 waits for it. For a manual application or a launcher waiting for Play, close
 its window to continue. Selecting a row alone keeps the current game running.
 
+When the game offers a **Controller** list, choose a keyboard or connected
+device before opening the scenario. **Default** keeps the game's usual input.
+Choose **Refresh** after connecting a controller. Restart keeps the input
+selected when that session opened.
+
 **Capture** saves a screenshot of the running application into that scenario's
 review history. Recording a result for the running scenario also requests a
 screenshot when supported.

@@ -1,8 +1,11 @@
 """Tk/ttk shell. All Tk access stays on the main thread; game work goes through the Controller."""
 import os
+import queue
+import threading
 import tkinter as tk
 from tkinter import font, messagebox, ttk
 
+from .controllers import list_controllers
 from .session import SessionBusy, launch_choice
 from .store import StoreReadOnly, utc_now
 from .widgets import PillButton, ToggleButton
@@ -22,6 +25,10 @@ class App:
         self.store, self.notes, self.ctl = store, notes, controller
         self.selected = self._pending_open = self._draft_job = None
         self._close_requested = False
+        self._controller_choices = {}
+        self._controller_selection = {}
+        self._controller_busy = set()
+        self._controller_results = queue.SimpleQueue()
         self._loading = False
         self._last_session_text = None
         self._last_controls = None
@@ -118,7 +125,17 @@ class App:
                  background="#ffffff", foreground="#263c5c").pack(anchor="w")
         tk.Label(sidebar_header, text="Select a check to review", font=(self.font_family, 10),
                  background="#ffffff", foreground="#5b6470").pack(anchor="w", pady=(3, 0))
-        tree_frame = tk.Frame(left, background="#ffffff")
+        self.controller_row = tk.Frame(left, background="#ffffff", padx=14, pady=12)
+        heading = tk.Frame(self.controller_row, background="#ffffff")
+        heading.pack(fill="x")
+        tk.Label(heading, text="Controller", font=(self.font_family, 11, "bold"),
+                 background="#ffffff", foreground="#263c5c").pack(side="left")
+        self.refresh_devices = self._button(heading, "Refresh", self._refresh_controllers, small=True)
+        self.refresh_devices.pack(side="right")
+        self.devices = ttk.Combobox(self.controller_row, state="readonly", width=20, font=(self.font_family, 11))
+        self.devices.pack(fill="x", pady=(6, 0))
+        self.devices.bind("<<ComboboxSelected>>", self._choose_controller)
+        self.tree_frame = tree_frame = tk.Frame(left, background="#ffffff")
         tree_frame.pack(fill="both", expand=True)
         self.tree = ttk.Treeview(tree_frame, columns=("verdict",), selectmode="browse", style="Review.Treeview")
         self.tree.heading("#0", text="LIBRARY", anchor="w")
@@ -275,6 +292,7 @@ class App:
         self.selected = key
         case = self.m.case(key)
         game = self.m.games[case.game]
+        self._show_controllers(game)
         self.game_title.set(game.title)
         self.system_var.set(game.system)
         self.system_label.pack_forget()
@@ -442,6 +460,61 @@ class App:
             msg += " Capture requested."
         self.status(msg + (f" (written to {ev['saved_to']})" if ev.get("saved_to") else ""))
 
+    # -- controller for the next launch --------------------------------------
+    def _show_controllers(self, game):
+        if not game.controllers:
+            self.controller_row.pack_forget()
+            return
+        if not self.controller_row.winfo_manager():
+            self.controller_row.pack(side="bottom", fill="x", before=self.tree_frame)
+        if game.id not in self._controller_choices:
+            self._controller_choices[game.id] = {None: "Default"}
+            self._refresh_controllers()
+        choices = self._controller_choices[game.id]
+        self.devices.configure(values=list(choices.values()))
+        self.devices.current(list(choices).index(self._controller_selection.get(game.id)))
+        busy = game.id in self._controller_busy
+        self.refresh_devices.configure(text="Searching..." if busy else "Refresh", state="disabled" if busy else "normal")
+
+    def _choose_controller(self, _event):
+        gid = self.m.case(self.selected).game
+        self._controller_selection[gid] = list(self._controller_choices[gid])[self.devices.current()]
+
+    def _refresh_controllers(self):
+        game = self.m.games[self.m.case(self.selected).game]
+        if game.id in self._controller_busy:
+            return
+        self._controller_busy.add(game.id)
+        self.refresh_devices.configure(text="Searching...", state="disabled")
+
+        def discover():
+            try:
+                choices = list_controllers(game, self.m.dir, self.work_root)
+            except Exception:
+                choices = None
+            self._controller_results.put((game.id, choices))
+
+        threading.Thread(target=discover, daemon=True, name="controllers").start()
+
+    def _drain_controllers(self):
+        while True:
+            try:
+                gid, choices = self._controller_results.get_nowait()
+            except queue.Empty:
+                return
+            self._controller_busy.discard(gid)
+            unavailable = choices is not None and self._controller_selection.get(gid) not in choices
+            if choices is not None:
+                self._controller_choices[gid] = choices
+                if unavailable:
+                    self._controller_selection.pop(gid, None)
+            if gid == self.m.case(self.selected).game:
+                if choices is None:
+                    self.status("Could not list controllers. Choose Refresh to try again.")
+                elif unavailable:
+                    self.status("The selected controller is no longer available. Using Default.")
+                self._show_controllers(self.m.games[gid])
+
     # -- game controls -------------------------------------------------------
     def _capture_path(self):
         s = self.ctl.state
@@ -454,7 +527,9 @@ class App:
     def open_launcher(self):
         # Browsing a different row while the old game exits must not change
         # the requested scenario. A newer explicit Open replaces the request.
-        self._pending_open = (self.m.case(self.selected), self.pause_on_open.get(), self.skip_launcher.get())
+        case = self.m.case(self.selected)
+        self._pending_open = (case, self.pause_on_open.get(), self.skip_launcher.get(),
+                              self._controller_selection.get(case.game))
         self._advance_open()
 
     def _advance_open(self):
@@ -464,11 +539,11 @@ class App:
                 self.ctl.close_game()
                 self._close_requested = True
             return
-        case, pause, skip = self._pending_open
+        case, pause, skip, controller = self._pending_open
         self._pending_open = None
         self._close_requested = False
         try:
-            self.ctl.open_launcher(case, pause_on_open=pause, skip_launcher=skip)
+            self.ctl.open_launcher(case, pause_on_open=pause, skip_launcher=skip, controller=controller)
         except SessionBusy as e:
             self.status(str(e))
             return
@@ -494,6 +569,7 @@ class App:
 
     # -- worker results ---------------------------------------------------------
     def _pump(self):
+        self._drain_controllers()
         for kind, p in self.ctl.drain():
             key = self.ctl.state["case_key"]
             if kind == "result":

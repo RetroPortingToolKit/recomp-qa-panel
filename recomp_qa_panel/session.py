@@ -57,7 +57,7 @@ class Controller:
     def busy(self):
         return self.state is not None and self.state["phase"] != "exited"
 
-    def open_launcher(self, case, pause_on_open=True, skip_launcher=False):
+    def open_launcher(self, case, pause_on_open=True, skip_launcher=False, controller=None):
         if self.busy():
             raise SessionBusy(f"a test game is still open for {self.state['case_key']}")
         game = self.m.games[case.game]
@@ -66,7 +66,8 @@ class Controller:
         direct, fallback = launch_choice(case, game, bool(skip_launcher))
         self.state.update(skip_launcher_requested=bool(skip_launcher), skip_launcher=direct,
                           launcher_fallback=fallback)
-        self._send("launch", relaunch=False, pause_on_open=bool(pause_on_open), skip_launcher=bool(skip_launcher))
+        self._send("launch", relaunch=False, pause_on_open=bool(pause_on_open),
+                   skip_launcher=bool(skip_launcher), controller=controller)
 
     def _start(self, sid, case, game, manual, record=None):
         self._stop_worker()
@@ -184,6 +185,7 @@ class _Worker(threading.Thread):
         self.prepared = self.reattached        # never re-prepare a game we merely re-attach to
         self.connected_once = self.exit_posted = self.pending_relaunch = self.relaunched = False
         self.quitting = False
+        self.controller = record.get("controller") if record else None
         self.pause_on_open = record.get("pause_on_open", True) if record else True
         self.skip_launcher = record.get("skip_launcher", False) if record else False
         self.skip_launcher_requested = record.get("skip_launcher_requested", self.skip_launcher) if record else False
@@ -216,6 +218,7 @@ class _Worker(threading.Thread):
             "runtime_pid": self.runtime_pid, "endpoint_file": self.endpoint_file,
             "runtime_identity": self.runtime_identity, "launcher_identity": self.launcher_identity,
             "phase": self.st.get("phase"), "connected_once": self.connected_once,
+            "controller": self.controller,
             "pause_on_open": self.pause_on_open, "skip_launcher": self.skip_launcher,
             "skip_launcher_requested": self.skip_launcher_requested, "launcher_fallback": self.launcher_fallback,
             "prepare_error": self.prepare_error, "updated": utc_now()})
@@ -375,7 +378,9 @@ class _Worker(threading.Thread):
         if cap and not self.caps.get(cap):
             raise P.ProtocolError(f"the game does not declare '{cap}'")
 
-    def cmd_launch(self, relaunch, pause_on_open=None, skip_launcher=None):
+    def cmd_launch(self, relaunch, pause_on_open=None, skip_launcher=None, controller=None):
+        if not relaunch:
+            self.controller = controller
         if pause_on_open is not None:
             self.pause_on_open = bool(pause_on_open)
         if skip_launcher is not None:
@@ -405,6 +410,11 @@ class _Worker(threading.Thread):
                     P.ENV_CAPTURE_DIR: captures,
                     P.ENV_CASE: json.dumps({"case": self.case.id, "mode": self.case.mode,
                                             "kind": self.case.kind, "args": self.case.prepare})})
+        if self.game.controllers:
+            if self.controller is None:
+                env.pop(P.ENV_CONTROLLER, None)
+            else:
+                env[P.ENV_CONTROLLER] = self.controller
         if not self.manual:
             env[P.ENV_ENDPOINT_FILE] = self.endpoint_file
         if relaunch:
