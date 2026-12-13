@@ -28,6 +28,7 @@ processes inherit them, so the runtime sees them even when launcher PID != runti
 | `RECOMP_REVIEW_SESSION` | Opaque session id; echo it in the endpoint file and `hello`. |
 | `RECOMP_REVIEW_CASE` | JSON `{case, mode, kind, args}`; used when `prepare` is `at_launch`. |
 | `RECOMP_REVIEW_RELAUNCH` | `1` when the panel relaunches for a restart. Engines declaring `restart: relaunch` skip their launcher and start the game directly. |
+| `RECOMP_REVIEW_CONTROLLER` | Optional opaque input ID from a game's `controllers` command. Unset for Default. Apply it to this session only. |
 | `RECOMP_REVIEW_PROFILE_DIR`, `RECOMP_REVIEW_CAPTURE_DIR` | Isolated profile (saves/settings) and capture directories under the panel's work root. |
 
 When the game starts (after the owner presses Play), the runtime binds port 0 and writes the

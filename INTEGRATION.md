@@ -228,6 +228,7 @@ must not repeat preparation or unexpectedly resume the application.
 | `games[].id`, `title` | Stable application ID and friendly name; keep system names out of the title. |
 | `games[].system` | Optional friendly grouping label. A single system has no extra tree level. |
 | `games[].launch` | Normal launch argument array. |
+| `games[].controllers` | Optional argument array for listing supported input devices. |
 | `games[].launch_direct` | Optional argument array for Skip Launcher, using the same profile. |
 | `games[].launch_direct_env` | Optional environment entries used only with that direct command; same placeholders as `env`. |
 | `games[].cwd` | Working directory, relative to the manifest directory; default `.`. |
@@ -254,6 +255,28 @@ The panel supplies an isolated profile directory; your application must actually
 use it for saves and settings. Map existing profile/config arguments or environment
 variables to `{profile_dir}`, or consume `RECOMP_REVIEW_PROFILE_DIR`. Do not point
 review cases at a user's everyday data.
+
+### Optional controller selection
+
+Set `controllers` to a command such as
+`["./game", "--review-controllers"]`. Use only trusted manifests. The panel
+runs the command when it first displays that game and on **Refresh**. It uses
+the game's working directory, environment and launch argument placeholders.
+The session, profile and capture paths are temporary discovery folders.
+The command should exit after writing one UTF-8 JSON array to stdout.
+
+```json
+[{"id":"keyboard","name":"Keyboard"},{"id":"pad-1","name":"Xbox Wireless Controller"}]
+```
+
+Supply a unique string ID and a friendly name for each available choice.
+Include Keyboard if the game supports it. The panel adds Default and
+distinguishes duplicate names. It passes the selected ID in
+`RECOMP_REVIEW_CONTROLLER` for both normal and direct launches, including
+restarts. Default leaves the variable unset. Resolve the ID in the runtime
+and apply it to this review session only. Leave player settings untouched.
+
+### Case identity and launcher choice
 
 Keep case IDs stable when revising instructions so existing results remain
 associated with the same checks. Give materially different checks new IDs.
