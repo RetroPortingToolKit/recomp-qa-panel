@@ -142,10 +142,12 @@ class Controller:
         if not s or not self._worker:
             return False
         caps = s.get("caps") or {}
-        connected = s["phase"] in CONNECTED and s.get("verified") and not s["manual"]
+        verified = s.get("verified") and not s["manual"]
+        connected = s["phase"] in CONNECTED and verified
         return {"resume": connected and caps.get("run_control"), "pause": connected and caps.get("run_control"),
                 "capture": connected and caps.get("capture"), "restart": connected,
-                "close": connected, "force": s["phase"] != "exited" and s.get("owned")}.get(action, False)
+                "close": verified and s["phase"] != "exited",
+                "force": s["phase"] != "exited" and s.get("owned")}.get(action, False)
 
     def snapshot(self):
         s = self.state or {}

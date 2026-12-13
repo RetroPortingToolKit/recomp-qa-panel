@@ -20,7 +20,8 @@ class App:
     def __init__(self, root, manifest, work_root, store, notes, controller, message="", *, pause_on_start=False):
         self.root, self.m, self.work_root = root, manifest, work_root
         self.store, self.notes, self.ctl = store, notes, controller
-        self.selected = self._pending_case = self._draft_job = None
+        self.selected = self._pending_open = self._draft_job = None
+        self._close_requested = False
         self._loading = False
         self._last_session_text = None
         self._last_controls = None
@@ -451,28 +452,28 @@ class App:
         self.ctl.capture(self._capture_path())
 
     def open_launcher(self):
-        case = self.m.case(self.selected)
+        # Browsing a different row while the old game exits must not change
+        # the requested scenario. A newer explicit Open replaces the request.
+        self._pending_open = (self.m.case(self.selected), self.pause_on_open.get(), self.skip_launcher.get())
+        self._advance_open()
+
+    def _advance_open(self):
         if self.ctl.busy():
-            loaded = self.m.case(self.ctl.state["case_key"]).label
-            if self.ctl.can("close"):
-                if messagebox.askyesno("Close test game?", f"A test game is open for '{loaded}'. Close it "
-                                       f"gracefully, then open the launcher for '{case.label}'?", parent=self.root):
-                    self._pending_case = case.key
-                    self.ctl.close_game()
-                    self.status(f"Waiting for '{loaded}' to exit...")
-            else:
-                messagebox.showinfo("Test game still open", f"The test game for '{loaded}' is still open "
-                                    f"({self.ctl.state['phase']}). Close its window yourself or use Force "
-                                    "close, then press Open launcher again.", parent=self.root)
+            # During startup the verified endpoint may not exist yet.
+            if not self._close_requested and self.ctl.can("close"):
+                self.ctl.close_game()
+                self._close_requested = True
             return
+        case, pause, skip = self._pending_open
+        self._pending_open = None
+        self._close_requested = False
         try:
-            self.ctl.open_launcher(case, pause_on_open=self.pause_on_open.get(),
-                                   skip_launcher=self.skip_launcher.get())
+            self.ctl.open_launcher(case, pause_on_open=pause, skip_launcher=skip)
         except SessionBusy as e:
             self.status(str(e))
             return
         self._mark_loaded()
-        direct, fallback = launch_choice(case, self.m.games[case.game], self.skip_launcher.get())
+        direct, fallback = launch_choice(case, self.m.games[case.game], skip)
         self.status(fallback or ("Opening game..." if direct else "Opening launcher..."))
 
     def restart(self):
@@ -504,15 +505,16 @@ class App:
                 self._append(key, "session", session=self.ctl.snapshot(),
                              evidence={"event": "reattached" if p["reattached"] else "connected",
                                        "runtime_pid": p["runtime_pid"]})
-        if self._pending_case and not self.ctl.busy():
-            self.tree.selection_set(self._pending_case)
-            self._pending_case = None
-            self.open_launcher()
+        if self._pending_open:
+            self._advance_open()
         self._refresh_session()
         self._pump_job = self.root.after(PUMP_MS, self._pump)
 
     def _on_result(self, key, p):
         cmd = p["cmd"]
+        if cmd == "quit" and not p["ok"] and self.ctl.busy():
+            self._pending_open = None  # the failure stays visible until the next explicit Open
+            self._close_requested = False
         if cmd == "capture":
             ev = {"capture": p["path"], "captures": p.get("captures", {})} if p["ok"] else {"capture_error": p.get("error"), "capture_path": p.get("path")}
             if self.store.writable:
@@ -559,6 +561,12 @@ class App:
             text = self._hint(s)
             if s["phase"] != "exited" and s["case_key"] != self.selected:
                 text = "Another scenario is open: " + (case.label if case else "test game")
+            if self._pending_open:
+                target = self._pending_open[0].label
+                if s["manual"] or (s["phase"] == "launcher open" and not s["verified"]):
+                    text = f"Close the current window to open {target}."
+                else:
+                    text = f"Switching to {target}..."
             details = "\n".join(bits) + ("\n" + s["detail"] if s.get("detail") else "")
             details += "\nResults: " + self.store.events_path
         self.details_var.set(details)
@@ -571,7 +579,9 @@ class App:
         controls = {"open": bool(self.selected)}
         for key in ("resume", "pause", "restart", "capture", "force"):
             enabled = self.ctl.can(key)
-            if key == "resume":
+            if key == "restart" and self._pending_open:
+                enabled = False
+            elif key == "resume":
                 enabled = enabled and s["phase"] in ("ready", "paused", "error")
             elif key == "pause":
                 enabled = enabled and s["phase"] in ("running", "error")
