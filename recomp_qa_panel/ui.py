@@ -29,7 +29,7 @@ class App:
         root.minsize(1060, 720)
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         root.bind("<FocusIn>", self._on_focus)
-        self._build()
+        self._build(pause_on_start)
         self._fill_tree()
         self._show(manifest.cases[0].key)
         self.tree.selection_set(manifest.cases[0].key)
@@ -70,7 +70,7 @@ class App:
                           activebackground="#31558b" if primary else "#dee6f1",
                           height=30 if small else 38, size=9 if small else 10, radius=10)
 
-    def _build(self):
+    def _build(self, pause_on_start):
         self.font_family = font.nametofont("TkDefaultFont").actual("family")
         self.root.configure(background="#f1f4f9")
         style = ttk.Style(self.root)
