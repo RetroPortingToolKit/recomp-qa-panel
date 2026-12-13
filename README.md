@@ -39,6 +39,8 @@ gets one window with a scenario for each fix or feature.
 | Note | Save an observation without changing the existing result. |
 
 **Pause on Start** begins a newly opened or restarted scenario paused.
+Pass `--pause-on-start` to start the panel with this option selected.
+The reviewer can still change it before opening a scene.
 **Skip Launcher** is one global setting for new openings. The running session
 keeps its launch choice for Restart, even if you select another scenario or
 change the toggle. Both options default off. A launcher-only check or an

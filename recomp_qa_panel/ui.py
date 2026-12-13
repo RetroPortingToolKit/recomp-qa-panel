@@ -17,7 +17,7 @@ VERDICT_COLORS = {"Pass": ("#c6ebcf", "#164a2c", "#b2dfbd"),
 
 
 class App:
-    def __init__(self, root, manifest, work_root, store, notes, controller, message=""):
+    def __init__(self, root, manifest, work_root, store, notes, controller, message="", *, pause_on_start=False):
         self.root, self.m, self.work_root = root, manifest, work_root
         self.store, self.notes, self.ctl = store, notes, controller
         self.selected = self._pending_case = self._draft_job = None
@@ -96,7 +96,7 @@ class App:
                  background="#17263e", foreground="#aebdd3").pack(anchor="w", pady=(2, 0))
         options = tk.Frame(opening, background="#17263e")
         options.pack(side="right")
-        self.pause_on_open = tk.BooleanVar(value=False)
+        self.pause_on_open = tk.BooleanVar(value=pause_on_start)
         self.skip_launcher = tk.BooleanVar(value=False)
         self.pause_toggle = ToggleButton(options, text="Pause on Start", variable=self.pause_on_open)
         self.pause_toggle.pack(side="left", padx=(0, 10))
