@@ -176,6 +176,13 @@ class Store:
                 return e.get("verdict")
         return None
 
+    def latest_notes(self, key):
+        """Notes to agent as last recorded with a result or on their own."""
+        for e in reversed(self.events):
+            if e.get("type") in ("verdict", "note") and _key(e) == key:
+                return e.get("notes_to_agent") or ""
+        return ""
+
     # -- writing ---------------------------------------------------------
     def append(self, case_id, type, mode=None, verdict=None, notes_to_agent="",
                build=None, session=None, evidence=None, ref=None):

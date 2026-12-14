@@ -320,8 +320,12 @@ Save this as the configured `agent_notes` file. The panel reloads it on focus or
 Refresh and displays it with the instructions. Reviewers write in Notes to agent.
 
 Results are append-only JSONL at `<store>/<manifest-stem>.events.jsonl`.
-Read the latest **verdict** per `case_id` and `mode`; a Note does not replace a
-verdict. Preserve individual Bug found and Deferred results when reporting the
+Read the latest **verdict** per `case_id` and `mode`. Notes to agent are recorded
+with each verdict and stay with the scenario afterwards; notes written or changed
+without a verdict are recorded as a `note` event when the reviewer selects another
+scenario or closes the panel. A `note` event does not replace a verdict, and the
+latest `verdict` or `note` event holds the scenario's current notes (empty when
+the reviewer cleared them). Preserve individual Bug found and Deferred results when reporting the
 review. A launch, screenshot or application exit is not a human Pass.
 
 Events include an ID and UTC timestamp, type, case/mode, notes, build identity,

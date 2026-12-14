@@ -12,11 +12,10 @@ from .widgets import PillButton, ToggleButton
 
 PUMP_MS = 100       # drain of the controller's result queue (in-memory, no I/O)
 DRAFT_MS = 800      # debounce before a typed note is written to the drafts file
-VERDICTS = ("Pass", "Bug found", "Deferred", "Note")
+VERDICTS = ("Pass", "Bug found", "Deferred")
 VERDICT_COLORS = {"Pass": ("#c6ebcf", "#164a2c", "#b2dfbd"),
                   "Bug found": ("#f5c6c9", "#6b1f28", "#ecadb4"),
-                  "Deferred": ("#c9def6", "#183e68", "#b4ceed"),
-                  "Note": ("#e4e6e9", "#30343a", "#d3d6da")}
+                  "Deferred": ("#c9def6", "#183e68", "#b4ceed")}
 
 
 class App:
@@ -274,7 +273,7 @@ class App:
             key = current.key if current and current.game == gid else next(
                 (case.key for case in self.m.cases if case.game == gid), None)
         if key and self.m.case(key) and key != self.selected:
-            if not self.save_draft():
+            if not self.record_notes():
                 self.tree.selection_set(self.selected)
                 return
             self._show(key)
@@ -302,7 +301,8 @@ class App:
         self._render_agent_notes()
         self._loading = True
         self.owner_text.configure(state="normal")
-        self._set_text(self.owner_text, self.store.drafts.get(key, ""))
+        # The notes stay with their scenario: text being typed, else what was last recorded.
+        self._set_text(self.owner_text, self.store.drafts.get(key) or self.store.latest_notes(key))
         self.owner_text.edit_modified(False)
         self._loading = False
         self._render_history()
@@ -366,6 +366,21 @@ class App:
                     self.status(f"This window's notes are preserved in {self.store.recovery_path}.")
             except OSError as e:
                 self.status(f"Draft not saved: {e}")
+                return False
+        return True
+
+    def record_notes(self):
+        """Record the notes on their own when they differ from what the results file holds.
+
+        Runs when the reviewer leaves a scenario or closes the panel, so notes
+        never depend on a result being chosen."""
+        if not self.save_draft():
+            return False
+        key = self.selected
+        if key and self.store.writable:
+            text = self.owner_text.get("1.0", "end-1c").strip()
+            if text != self.store.latest_notes(key) and not self._append(key, "note", verdict="Note",
+                                                                         notes_to_agent=text):
                 return False
         return True
 
@@ -441,20 +456,13 @@ class App:
     def record_verdict(self, verdict):
         key = self.selected
         loaded = self.ctl.state and self.ctl.state["case_key"] == key
-        ev = self._append(key, "note" if verdict == "Note" else "verdict", verdict=verdict,
+        ev = self._append(key, "verdict", verdict=verdict,
                           notes_to_agent=self.owner_text.get("1.0", "end-1c").strip(),
                           session=self.ctl.snapshot() if loaded else None)
         if not ev:
             return
-        self._loading = True
-        self._set_text(self.owner_text, "")
-        self.owner_text.edit_modified(False)
-        self._loading = False
+        self.save_draft()       # the notes stay in the box and with the scenario
         msg = f"Saved {verdict} for {self.m.case(key).label}."
-        try:
-            self.store.set_draft(key, "")
-        except OSError as error:
-            msg += f" Verdict is saved; earlier draft could not be cleared: {error}."
         if loaded and self.ctl.can("capture"):
             self.ctl.capture(self._capture_path(), ref=ev["id"])
             msg += " Capture requested."
@@ -675,8 +683,8 @@ class App:
         self.status_var.set(msg or "")
 
     def on_close(self):
-        """Save drafts, detach, leave any test game running."""
-        if not self.save_draft():
+        """Record notes, detach, leave any test game running."""
+        if not self.record_notes():
             # Keep the window/text available when storage is unavailable.
             return
         if self._pump_job:

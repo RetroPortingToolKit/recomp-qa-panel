@@ -53,6 +53,8 @@ class StoreTests(TempDirCase):
         self.assertEqual([e["type"] for e in s.history("c1")], ["verdict", "evidence", "note"])
         self.assertEqual(s.latest_verdict("c1"), "Pass")         # a Note does not replace a verdict
         self.assertEqual(s.latest_verdict("c1@16x9"), "Bug found")
+        self.assertEqual((s.latest_notes("c1"), s.latest_notes("c1@16x9"), s.latest_notes("c9")),
+                         ("later thought", "", ""))
         s.close()
         s2 = self.store()
         self.assertEqual(len(s2.events), 4)

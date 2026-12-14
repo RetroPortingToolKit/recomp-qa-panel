@@ -1,3 +1,4 @@
+import gc
 import json
 import os
 import unittest
@@ -131,8 +132,32 @@ class UiSmokeTest(TempDirCase):
         app.record_verdict("Pass")
         self.assertEqual(store.latest_verdict("hud-layout@16x9"), "Pass")
         self.assertEqual(app.tree.set("hud-layout@16x9", "verdict"), "Pass")
+        # Notes are recorded with the result and stay in the box.
+        self.assertEqual(store.latest_notes("hud-layout@16x9"), "draft text")
+        self.assertEqual(app.owner_text.get("1.0", "end-1c"), "draft text")
+        self.assertEqual(len(app.verdict_btns), 3)           # Pass, Bug found, Deferred; no Note
+        # Notes changed without a result are recorded on leaving the scenario.
+        app.owner_text.insert("end", ", and more")
+        other = next(c.key for c in m.cases if c.key != "hud-layout@16x9")
+        app.tree.selection_set(other)
+        app._on_select()
+        self.assertEqual(app.selected, other)
+        last = store.history("hud-layout@16x9")[-1]
+        self.assertEqual((last["type"], last["notes_to_agent"]), ("note", "draft text, and more"))
+        self.assertEqual(store.latest_verdict("hud-layout@16x9"), "Pass")
+        count = len(store.events)
+        app.tree.selection_set("hud-layout@16x9")
+        app._on_select()
+        self.assertEqual(app.owner_text.get("1.0", "end-1c"), "draft text, and more")
+        self.assertEqual(len(store.events), count)       # unchanged notes are not recorded again
         self.assertFalse(app.btn["pause"].instate(["!disabled"]))
+        app.owner_text.insert("end", "!")                # closing records them too
         app.on_close()
+        reopened = Store(m.events_file, m.drafts_file).open()
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened.latest_notes("hud-layout@16x9"), "draft text, and more!")
+        del app, root
+        gc.collect()        # release the closed window's Tk objects on this thread
 
 
 class UiControlTests(TempDirCase):
