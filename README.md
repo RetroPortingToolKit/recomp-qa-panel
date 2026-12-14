@@ -29,14 +29,15 @@ gets one window with a scenario for each fix or feature.
 1. Select a scenario and read its instructions.
 2. Double-click it or choose Open launcher, then press Play in the application.
 3. Try the change. Use Pause, Resume game and Restart when the build supports them.
-4. Write any notes and choose a result.
+4. Write any notes and choose a result. Notes are saved with the result and stay
+   in the box; notes left without a result are saved when you select another
+   scenario or close the panel.
 
 | Result | Meaning |
 |---|---|
 | Pass | This check meets its expected result. |
 | Bug found | Something needs to be fixed; include what happened. |
 | Deferred | This check still needs review. |
-| Note | Save an observation without changing the existing result. |
 
 **Pause on Start** begins a newly opened or restarted scenario paused.
 Pass `--pause-on-start` to start the panel with this option selected.
